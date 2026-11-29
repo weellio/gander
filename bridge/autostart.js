@@ -94,7 +94,7 @@ function run(argv) {
 }
 
 function keeperPid(port) {
-  try { const pid = Number(fs.readFileSync(path.join(os.tmpdir(), `gander-keeper-${port || 3131}.lock`), 'utf8')); if (pid) { process.kill(pid, 0); return pid; } } catch (_) {}
+  try { const pid = Number(fs.readFileSync(require('./keeper.js').lockPath(port || 3131), 'utf8')); if (pid) { process.kill(pid, 0); return pid; } } catch (_) {}
   return 0;
 }
 

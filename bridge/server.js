@@ -126,7 +126,7 @@ const awayLog = [];
 
 // Persist the registry so a bridge restart doesn't lose the picture. Entries
 // older than 12h are dropped on load (stale sessions from long-gone runs).
-const REG_FILE = path.join(__dirname, 'aoc-registry.json');
+const REG_FILE = process.env.AOC_REGISTRY_FILE || path.join(__dirname, 'aoc-registry.json');   // tests point this at a scratch file so their agents never reach the real floor
 let saveTimer = null;
 function saveRegistry() {
   clearTimeout(saveTimer);
@@ -141,6 +141,35 @@ function saveRegistry() {
     for (const a of arr) if ((a.updatedAt || 0) >= cutoff) agents.set(String(a.id), a);
   } catch (_) {}
 })();
+
+// 🏙 The day's building log: one ROOM per agent seen today, with only its state
+// changes (no prompts, commands or file names). The Tower view and its time-lapse
+// are drawn from it. Tests get an in-memory log unless they name a file.
+const daylog = require('./daylog.js');
+const dayLog = daylog.createLog(process.env.AOC_DAYLOG_FILE || (process.env.AOC_CONFIG_FILE ? '' : path.join(__dirname, 'aoc-daylog.json')));
+for (const a of agents.values()) { try { dayLog.note(a, Date.now()); } catch (_) {} }
+process.on('exit', () => { try { dayLog.flush(); } catch (_) {} });   // a restart must not lose the last few seconds
+const backfillTried = new Set();
+// Sessions that worked on `day` before this bridge was watching them: rebuild
+// their rooms from the transcripts, once each (replay.build is a file parse, no model call).
+async function towerBackfill(day) {
+  const h = await history.list({});
+  const list = Array.isArray(h) ? h : (h && (h.sessions || h.items)) || [];
+  const start = new Date(day + 'T00:00:00').getTime(), end = start + 86400000;
+  let added = 0, built = 0;
+  for (const s of list) {
+    const last = Date.parse(s.lastActive || '') || 0;
+    const first = Date.parse(s.startedAt || '') || last;
+    if (!s.sessionId || last < start || first >= end) continue;
+    const id = 'sess:' + s.sessionId;
+    if (backfillTried.has(day + id) || !dayLog.needs(day, id)) continue;
+    backfillTried.add(day + id);
+    if (++built > 16) break;
+    try { added += dayLog.backfill(day, daylog.fromReplay(await replay.build(s.sessionId), day)); } catch (_) {}
+  }
+  if (added) dayLog.flush();   // a rebuild is slow to redo: write it down at once
+  return added;
+}
 
 // Per-project mute list (the per-project "opt-in" control): hook events from a
 // muted project are dropped. Persisted so the choice survives bridge restarts.
@@ -318,6 +347,7 @@ function retireSweep() {
       if (now - (a.updatedAt || 0) > ttl) { a.retiring = true; a.retireAt = now; changed = true; }
     } else if (now - (a.retireAt || now) > RETIRE.grace) {
       agents.delete(id); changed = true;
+      try { dayLog.end(id, now); } catch (_) {}
     }
   }
   if (changed) saveRegistry();
@@ -818,6 +848,7 @@ function upsert(ev) {
       return { ok: true, kept: id };
     }
     agents.delete(id);
+    try { dayLog.end(id); } catch (_) {}
     saveRegistry();
     return { ok: true, removed: id };
   }
@@ -871,6 +902,7 @@ function upsert(ev) {
   existing.retiring = false; existing.retireAt = 0;   // any event = activity → cancel clock-out
   existing.updatedAt = Date.now();
   agents.set(id, existing);
+  try { dayLog.note(existing, existing.updatedAt, ev.log); } catch (_) {}
   if (ev.state !== undefined || ev.log) {
     pushFeed({ ts: Date.now(), agentId: id, agent: existing.name || id, project: existing.project || '', sessionId: existing.sessionId || '', state: existing.state, log: ev.log ? String(ev.log) : '', error: existing.state === 'error' });
   }
@@ -3192,6 +3224,18 @@ Allow / Deny it in the dashboard rail.`);
   }
   // ── datasets: row-shaped JSON (or CSV) over what the bridge computes; the dashboard data pack ──
   // ── 🌐 external sources: what every project talks to ──
+  // 🏙 The Tower: one day's rooms for the tower view and its time-lapse.
+  // ?day=YYYY-MM-DD (default today) · ?backfill=1 rebuilds earlier sessions from transcripts first.
+  if (url === '/api/tower' && req.method === 'GET') {
+    const tu = new URL(req.url, 'http://localhost');
+    const today = daylog.dayKey(Date.now());
+    const asked = tu.searchParams.get('day') || '';
+    const day = /^\d{4}-\d\d-\d\d$/.test(asked) ? asked : today;
+    let added = 0;
+    if (tu.searchParams.get('backfill') === '1' && !process.env.GANDER_NO_BACKFILL) { try { added = await towerBackfill(day); } catch (_) {} }
+    return sendJson(res, 200, { ok: true, today, now: Date.now(), added, days: dayLog.list(), ...dayLog.get(day) });
+  }
+
   if (url === '/api/sources' && req.method === 'GET') {
     const list = sourceProjects();
     sourcesStore.refresh(list, 7 * 86400000);   // never-scanned projects scan now; week-old scans refresh; the rest is served from the registry

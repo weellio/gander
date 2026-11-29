@@ -28,5 +28,13 @@ docs/*.gif
 bridge/aoc-board.json
 bridge/aoc-claudepids.json
 bridge/aoc-forks.json
+bridge/aoc-daylog.json
+bridge/aoc-keeper-*.lock
+bridge/aoc-sources.json
+bridge/aoc-telegram-log.json
+# Tower art: raw ChatGPT sheets and the machine-local browser driver (the sliced .webp files are committed)
+assets/_tower_src/
+scripts/art/chatgpt_art.cjs
+scripts/art/make_driver.py
 # cloudflared the bridge downloads for the Claude connector
 bridge/bin/

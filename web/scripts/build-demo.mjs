@@ -18,7 +18,7 @@ const out = path.join(repo, 'docs', 'demo');
 process.env.VITE_DEMO = '1';
 await build({ configFile: path.join(web, 'vite.demo.config.js'), root: web, logLevel: 'info' });
 
-const SHEETS = ['people_sprite_1.png', 'office_sprite_dark.png', 'general_sprite_1.png', 'general_sprite_2.png'];
+const SHEETS = ['people_sprite_1.png', 'office_sprite_dark.png', 'general_sprite_1.png', 'general_sprite_2.png', 'tower_rooms.webp', 'tower_sprites.webp', 'tower_backdrop.webp'];
 fs.mkdirSync(path.join(out, 'art'), { recursive: true });
 for (const f of SHEETS) fs.copyFileSync(path.join(repo, 'assets', f), path.join(out, 'art', f));
 // the canned API answers (web/demo/*.json, from gen-demo-data.mjs) → docs/demo/demo/

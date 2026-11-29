@@ -9,6 +9,8 @@
 // Nothing here runs in the real build: main.js only imports this file behind
 // `import.meta.env.VITE_DEMO === '1'`, and Vite drops the dead branch.
 
+import { sampleDay } from './lib/tower-model.js';
+
 const BASE = import.meta.env.BASE_URL || '/';
 const realFetch = window.fetch.bind(window);
 const TOAST = 'Demo mode: install Gander to do this for real';
@@ -147,6 +149,7 @@ function route(p, q, method, body) {
   if (method === 'GET' || ['search', 'transcript', 'replay', 'github', 'git-status'].includes(p)) {
     switch (p) {
       case 'state': return snapshot();
+      case 'tower': { const d = sampleDay(Date.now() - 20 * 60000, 11); return { ok: true, today: d.day, now: Date.now(), added: 0, days: [{ day: d.day, rooms: d.rooms.length, sessions: d.rooms.filter((r) => r.root).length }], ...d, sample: undefined }; }
       case 'feed': return { events: feed };
       case 'usage': return { ...usage, generatedAt: Date.now() };
       case 'gpu': { const g = JSON.parse(JSON.stringify(fx.gpu)); const now = Date.now(); g.at = now; if (g.nvidia) { g.nvidia.readAt = now; const c = g.nvidia.gpus && g.nvidia.gpus[0]; if (c) c.util = 8 + Math.round(Math.random() * 14); } g.history = (g.history || []).map((h, i, arr) => ({ ...h, at: now - (arr.length - i) * 60000 })); return g; }

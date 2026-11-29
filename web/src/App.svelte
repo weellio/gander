@@ -28,6 +28,7 @@
   import HealthPanel from './lib/HealthPanel.svelte';
   import ProcessesPanel from './lib/ProcessesPanel.svelte';
   import SourcesPanel from './lib/SourcesPanel.svelte';
+  import Tower from './lib/Tower.svelte';
   import SuggestionsPanel from './lib/SuggestionsPanel.svelte';
   import SkillsPanel from './lib/SkillsPanel.svelte';
   import MemoryPanel from './lib/MemoryPanel.svelte';
@@ -56,7 +57,14 @@
 
   $effect(() => applyTheme($theme));
   // only Office + Mosaic remain; coerce any stale saved layout
-  $effect(() => { if ($layout !== 'office' && $layout !== 'mosaic') $layout = 'office'; });
+  $effect(() => { if ($layout !== 'office' && $layout !== 'mosaic' && $layout !== 'tower') $layout = 'office'; });
+  // 🏙 ?view=tower opens on the Tower. Add &kiosk=1 for the tower alone, filling the window (a second
+  // monitor, a wall screen), or &overlay=1 for the tower alone on a see-through page (an OBS browser source).
+  const _q = new URLSearchParams(location.search);
+  const towerOverlay = _q.get('view') === 'tower' && _q.get('overlay') === '1';
+  const towerKiosk = towerOverlay || (_q.get('view') === 'tower' && _q.get('kiosk') === '1');
+  if (_q.get('view') === 'tower' && !towerKiosk) $layout = 'tower';
+  if (towerOverlay) document.documentElement.classList.add('tower-overlay');
 
   let agents = $state([]);
   let projects = $state([]);
@@ -256,7 +264,7 @@
   const tourSteps = [
     { title: '👋 Welcome to Gander', body: "Live mission control for your Claude Code agents. Quick hands-on tour — you'll click a couple of things. (Skip anytime.)" },
     { sel: '[data-tour="newtask"]', title: '＋ New task', body: 'Kick off a goal from here: type what you want, pick a project, and it launches a fresh Claude session working on it.' },
-    { sel: '[data-tour="layout"]', title: 'Two views', body: 'Office floor (agents walk around, gather at the cooler) or Mosaic (a tile per agent). Switch anytime.' },
+    { sel: '[data-tour="layout"]', title: 'Three views', body: 'Office floor (agents walk around, gather at the cooler), Tower (each session is a tower that grows a room per agent; record the day as a time-lapse) or Mosaic (a tile per agent). Switch anytime.' },
     { sel: '[data-tour="manage"]', title: 'Open the control center', body: 'Go ahead — click ⚙ Manage to open it.', click: true },
     { free: true, title: 'The control center', body: 'Projects · Usage & cost · GitHub · Session history · Telegram. This is where you manage Claude Code, not just watch it — open any of these later. Next →' },
     { sel: '[data-tour="settings"]', title: 'Make it yours', body: 'Now click ⚙ Settings to open your options.', click: true },
@@ -300,6 +308,7 @@
       { label: $soundOn ? 'Mute alert sound' : 'Unmute alert sound', sub: 'toggle', action: () => ($soundOn = !$soundOn) },
       { label: 'Office floor view', sub: 'view', action: () => ($layout = 'office') },
       { label: 'Mosaic view', sub: 'view', action: () => ($layout = 'mosaic') },
+      { label: 'Tower view', sub: 'view · a skyline of your sessions, with time-lapse', action: () => ($layout = 'tower') },
     ];
     for (const a of shown) cmds.push({ label: 'Go to ' + (a.name || a.id), sub: (a.project || '') + ' · ' + (a.state || ''), action: () => { $layout = 'office'; focusReq = { id: a.id, t: Date.now() }; } });
     return cmds;
@@ -440,6 +449,9 @@
 <svelte:window onkeydown={onGlobalKey} onpointerdown={drawerDown} onpointermove={drawerMove} onpointerup={drawerUp} />
 <CommandPalette bind:open={paletteOpen} items={paletteItems} />
 
+{#if towerKiosk}
+<div class="towerfull"><Tower agents={shown} kiosk overlay={towerOverlay} /></div>
+{:else}
 <div class="dashboard">
   {#if budget?.overDaily && !budgetDismissed}
     <div class="lic">💸 Daily spend ${budget.dailyCost.toFixed(2)} crossed your ${budget.daily} cap.
@@ -474,10 +486,11 @@
 
       <select class="select" data-tour="layout" bind:value={$layout}>
         <option value="office">Office (floor)</option>
+        <option value="tower">Tower</option>
         <option value="mosaic">Mosaic</option>
       </select>
 
-      {#if $layout !== 'office'}
+      {#if $layout === 'mosaic'}
         <select class="select" bind:value={$avatarMode}>
           <option value="pixel">Pixel art</option>
           <option value="abstract">Abstract</option>
@@ -665,7 +678,9 @@
   {/if}
 
   <TeamsStrip {teams} />
-  {#if shown.length === 0 && !procs.length}
+  {#if $layout === 'tower'}
+    <div class="office-wrap"><Tower agents={shown} /></div>
+  {:else if shown.length === 0 && !procs.length}
     <div class="empty">No agents reporting yet. Run <code>/hooks</code> in a Claude Code session (or start a new one) to begin.</div>
   {:else if $layout === 'office'}
     <div class="office-wrap">
@@ -683,8 +698,9 @@
     <ProcsStrip {procs} />
   {/if}
 
-  {#if $layout !== 'office'}<Hierarchy agents={shown} />{/if}
+  {#if $layout === 'mosaic'}<Hierarchy agents={shown} />{/if}
 </div>
+{/if}
 
 <style>
   .dashboard { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-width: 1500px; margin: 0 auto; }
@@ -768,6 +784,8 @@
   .tstate { color: var(--color-text-tertiary); flex-shrink: 0; }
   .tlog { font-family: var(--font-mono); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
   .tproj { color: var(--color-text-tertiary); flex-shrink: 0; }
+  .towerfull { position: fixed; inset: 0; z-index: 50; }
+  :global(html.tower-overlay), :global(html.tower-overlay body) { background: transparent !important; }
   .office-wrap { position: relative; height: calc(100vh - 175px); min-height: 440px; border: 0.5px solid var(--color-border-tertiary);
     border-radius: var(--border-radius-lg); overflow: auto; background: var(--color-background-primary); }
   code { font-family: var(--font-mono); background: var(--color-background-primary); padding: 1px 5px; border-radius: 4px; }

@@ -42,6 +42,13 @@ test('linux: a systemd user service + timer, enabled now', () => {
   assert.deepEqual(p.enable[1], ['systemctl', ['--user', 'enable', '--now', 'gander-bridge.timer']]);
 });
 
+test('the keeper lock sits beside the bridge, not in a temp folder that gets cleaned', () => {
+  const p = keeper.lockPath(3131);
+  assert.equal(require('path').dirname(p), require('path').join(__dirname, '..', 'bridge'));
+  assert.match(p, /aoc-keeper-3131\.lock$/);
+  assert.equal(keeper.lockPath(4000) === p, false, 'one lock per port');
+});
+
 test('keeper.check(): launches when nothing answers, leaves a live bridge alone', async () => {
   const free = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   let launched = 0;

@@ -5,6 +5,9 @@
 <p align="center"><img src="docs/demo.webp" alt="Gander's office floor: each Claude Code session is a pixel-art goose that acts out what it is doing" width="820" /></p>
 <p align="center"><em>Each goose is a Claude Code session. Thinking, coding, spawning a sub-agent, waiting on you, erroring, done. Live.</em></p>
 
+<p align="center"><img src="docs/tower-timelapse.webp" alt="Gander's Tower view: a day of Claude Code sessions as a skyline of ramshackle towers going up, one lit room per agent, ending on a card with the day's numbers" width="820" /></p>
+<p align="center"><em>The Tower view. Each project is a tower, each agent a lit room with a goose in it. Record your day as a 15-second time-lapse, names hidden, and post it.</em></p>
+
 <p align="center">
   <a href="https://weellio.github.io/gander/demo/"><strong>▶ Try the live demo</strong></a> (nothing to install) ·
   <a href="#install"><strong>Install in one line</strong></a> ·
@@ -57,6 +60,7 @@ Then `/hooks` in any open session, or start a new one. The bridge starts itself 
 
 The short list. The long one, with every detail, is [docs/FEATURES.md](docs/FEATURES.md).
 
+- **🏙 Tower view, time-lapse and stream overlay**: every project is a ramshackle tower and every agent a lit cutaway room with a goose acting out its state (typing, reading, pulling a lever, spyglass, test tube, flapping on an error, cheering when done). Each session adds a hall, each sub-agent a room, so a busy project grows tall. A **director** camera cuts to whoever is busy, **light strands** come down from the sky when an agent calls the web, a connected tool or the network, a `git push` raises a **SHIPPED** banner with fireworks and an error starts an **INCIDENT** clock. **🎞 Time-lapse** records any day as a 10 to 30 second video (tall, square or wide) with project and agent names hidden, **📸 Poster** saves the skyline, **⛶ Fishbowl** fills a second monitor, and **📡 Stream overlay** is a see-through page for OBS.
 - **Live office floor + Mosaic** — a structured top-down office: every session in its own **walled room with a doorway**, rendered as pixel-art **geese** whose poses act out the state (typing, thinking, facepalm on error, celebrating on done); agents walk *through the doors* to the water cooler and clock out when finished.
 - **🤖 Process robots + SERVER ROOM** — every background process your sessions leave running, visualized, attributed to its real owner, and killable — with verdicts like *parked 2 days, safe to close* vs *has live work*.
 - **🔔 Needs-you rail** — who's waiting on input, errored, or **went quiet mid-goal**, across all projects; answer inline, or ✓ Allow / ✕ Deny the exact permission — for **any** session, terminal ones included (via a `PermissionRequest` hook).
@@ -89,6 +93,12 @@ The short list. The long one, with every detail, is [docs/FEATURES.md](docs/FEAT
 **The full feature reference, with every detail: [docs/FEATURES.md](docs/FEATURES.md).**
 
 ## Screenshots
+
+<p align="center"><img src="docs/tower.webp" width="840" alt="The Tower view: a skyline of towers, one per project, lit rooms where agents are working" /></p>
+<p align="center"><em>The Tower view: one tower per project, a hall per session, a room per sub-agent. Lit rooms are working, dark ones have finished.</em></p>
+
+<p align="center"><img src="docs/tower-room.webp" width="840" alt="A close-up of one room in the Tower: a goose at a desk with an amber alert, the session is waiting for an answer" /></p>
+<p align="center"><em>The director cuts to the room that needs you. The gauge on the left wall is how full that session's context is.</em></p>
 
 <p align="center"><img src="assets/Office_Swarm.jpg" width="840" alt="The Office floor view with multiple live sessions" /></p>
 <p align="center"><em>The Office floor — goose agents in walled offices inside one building: doorway-routed walking, a break room, a Ticket Bot queue desk, and process droids in the server room.</em></p>

@@ -9,13 +9,15 @@
 // Trojan:Win32/Commando, and it did. A plain file in the Startup folder is not.
 const http = require('http');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const PORT = Number(process.env.AOC_PORT || 3131);
 const LAUNCHER = path.join(__dirname, 'launch.js');
-const LOCK = path.join(os.tmpdir(), `gander-keeper-${PORT}.lock`);
+// The lock sits beside the bridge, not in the temp folder: temp folders get cleaned, and
+// with the lock gone Settings said "not running" about a keeper that was.
+const lockPath = (port) => path.join(__dirname, `aoc-keeper-${port}.lock`);
+const LOCK = lockPath(PORT);
 
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { return false; } }
 
@@ -46,9 +48,13 @@ function check(port = PORT, doLaunch = launch, cb) {
 function main() {
   if (!singleInstance()) process.exit(0);
   check();
-  setInterval(check, 60000);
+  setInterval(() => {
+    // still ours? put the lock back if something removed it
+    try { if (fs.readFileSync(LOCK, 'utf8') !== String(process.pid)) fs.writeFileSync(LOCK, String(process.pid)); } catch (_) { try { fs.writeFileSync(LOCK, String(process.pid)); } catch (_e) {} }
+    check();
+  }, 60000);
   process.on('SIGTERM', () => { try { fs.unlinkSync(LOCK); } catch (_) {} process.exit(0); });
 }
 
 if (require.main === module) main();
-module.exports = { check, ping, LOCK, lockPath: (port) => path.join(os.tmpdir(), `gander-keeper-${port}.lock`) };
+module.exports = { check, ping, LOCK, lockPath };

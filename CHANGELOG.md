@@ -5,6 +5,9 @@ Gander uses calendar versions: `v<year>.<month>` for a monthly release, `v<year>
 ## Unreleased
 
 ### Added
+- **🏙 Tower view**: a third view where every project is a ramshackle tower and every agent a lit cutaway room with a goose acting out its state; a hall per session, a room per sub-agent, growing upward in birth order. Director camera, light strands for calls that leave the machine, SHIPPED banner on a `git push`, INCIDENT clock on an error, a context gauge on each hall, click a room to open the agent.
+- **🎞 Time-lapse, 📸 Poster, ⛶ Fishbowl, 📡 Stream overlay**: record any day as a 10 to 30 second tall, square or wide video with names hidden and a card of the day's numbers; save the skyline as a picture; fill a second monitor (`?view=tower&kiosk=1`); a see-through page for OBS (`?view=tower&overlay=1`).
+- **Day log** (`bridge/daylog.js`, `GET /api/tower`): one room per agent per day with state changes only, 21 days kept, earlier sessions rebuilt from transcripts on request.
 - **🔁 Keep the bridge running**: a Settings toggle installs a keeper (Windows: a Startup-folder launcher running `keeper.js`, a one-minute check; macOS LaunchAgent; Linux systemd timer) that starts the bridge at logon and brings it back if it stops; the bridge's own console window is hidden when started that way.
 - **Telegram receipts**: 👀 on your message the instant the bridge sees it, 👍 done / 🤷 could not / 😴 arrived while offline (listed once, never replayed into a random session); `/ping`; Settings shows listening state, last check, a received-from-you log with outcomes, and a 409 warning when another program polls the same bot.
 - **🌐 Sources registry**: every external API, website, feed, CDN and repo each project talks to, read from its own files and merged across all projects, with the env names (never values) read beside each source, shared sources first, ⭐ own domains, up/down checks, Copy as Markdown, an opt-in daily check that pings Telegram when a host stops answering, and a `gander_sources` connector dataset.
@@ -13,6 +16,8 @@ Gander uses calendar versions: `v<year>.<month>` for a monthly release, `v<year>
 - **＋ New project…** in New task; README search terms; a Pages landing page.
 
 ### Fixed
+- **Keeper status**: the keeper's lock file lived in the temp folder; when that was cleaned, Settings said the keeper was not running while it was. The lock now sits beside the bridge and the keeper puts it back every minute.
+- **Test bridges and the real floor**: the registry file now honours `AOC_REGISTRY_FILE`, which the tests already set, so a test run can no longer leave its made-up agents in the real registry.
 - A call arriving through the tunnel or a reverse proxy now always counts as remote, even with remote access on.
 - Telegram messages linked to `http://localhost:3131/`, useless on a phone. They now carry your own URL if set, else the phone page through the connector tunnel (token included), else the LAN phone page, else no link.
 - A Telegram message aimed at a session that has since closed now gets "that session is closed" plus who is on the floor, instead of queueing forever.

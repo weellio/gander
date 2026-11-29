@@ -188,6 +188,7 @@ export function parse(command, ctx = {}) {
     const what = m[1].trim();
     if (/^(?:office|floor|office floor)$/.test(what)) return { kind: 'view', view: 'office', say: 'Office floor.' };
     if (/^mosaic$/.test(what)) return { kind: 'view', view: 'mosaic', say: 'Mosaic.' };
+    if (/^(?:the )?(?:tower|towers|skyline)(?: view)?$/.test(what)) return { kind: 'view', view: 'tower', say: 'Tower.' };
     if (/^(?:new task|task dialog)$/.test(what)) return { kind: 'start', project: null, goal: '', ask: 'goal', say: 'What should the session do?' };
     const key = Object.keys(PANELS).sort((a, b) => b.length - a.length).find((k) => what === k || what.startsWith(k + ' ') || what.endsWith(' ' + k));
     if (key) return { kind: 'panel', panel: PANELS[key], say: `Opening ${key}.` };

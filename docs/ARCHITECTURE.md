@@ -103,6 +103,12 @@ commands/
   gander.md            # /gander — open the dashboard + report whether the bridge is running
 install.js, uninstall.js   # merge/remove the hooks in settings.json (+ the components above).
                            # Re-running install is safe: it recognises its own hooks whatever the drive-letter case.
+bridge/daylog.js           # the Tower's day log: a room per agent per day, state changes only; fromReplay() rebuilds a session from its transcript
+web/src/lib/tower-model.js # Tower logic with no drawing: layout (a tower per project), a room's state at a moment, the time-lapse time warp, sky, director scoring
+web/src/lib/tower-render.js# draws the Tower on a canvas: the same code paints the live view, the poster and every time-lapse frame
+web/src/lib/Tower.svelte   # the view: toolbar, camera, time-lapse recorder (MediaRecorder on a canvas), poster, fishbowl, overlay link
+web/src/lib/tower-atlas.js # generated: where each room, goose and roof sits in assets/tower_*.webp
+scripts/art/               # gen_tower_art.py (the art prompts) + slice_tower_art.py (cuts the sheets into the atlases)
 scripts/gpu-game-mode.ps1  # lowers / restores the priority of heavy work Claude started (Free the GPU)
 ```
 
@@ -248,6 +254,8 @@ GET  /api/subagents  -> { subagents, totals, byType }   every sub-agent ever run
 # Misc
 GET  /api/autostart       -> { enabled, how, detail }   is the keeper installed (Startup-folder launcher + keeper.js / LaunchAgent / systemd timer)
 POST /api/autostart       -> { enabled } -> { ok, enabled, how, error? }   install or remove it
+GET  /api/tower           -> ?day=YYYY-MM-DD&backfill=1 -> { ok, day, today, now, added, days:[{day, rooms, sessions}], rooms:[{id, parentId, root, name, role, project, sessionId, bornAt, endAt, s:[[sec, state]], g:[[sec, 'w'|'m'|'n']], tools, est, merged}], events:[[ms, 'ship'|'incident', id]] }
+                             the Tower's day log: one room per agent, state changes only (no prompts, commands or file names); backfill=1 first rebuilds sessions the bridge was not watching from their transcripts
 GET  /api/sources         -> { rows:[{host, kind, own, total, env, projects:[{name, path, count, files, urls, env}], shared, check}], projects:[...], own, scanning, lastCheckAt, dailyCheck }   external sources registry (first call scans)
 GET  /api/sources.md      -> text/markdown   the registry as Markdown
 POST /api/sources/rescan  -> { path? }  -> { ok, queued }       re-read one project's files, or all
