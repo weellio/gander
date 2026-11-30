@@ -28,7 +28,7 @@ test('note(): a room is born once, and only a CHANGE of state adds a step', () =
   assert.ok(r.root && r.project === 'web-shop');
 });
 
-test('nothing private is kept: no command, no file name, no prompt, only the kind of an outside call', () => {
+test('nothing private is kept: no address, no argument, no file name, no prompt; an outside call keeps its kind and the name of the tool or command word', () => {
   const log = daylog.createLog('');
   const a = { id: 'sess:1', root: true, project: 'p', state: 'running', goal: 'fix the SECRET thing', lastMessage: 'done with SECRET' };
   log.note(a, T0, 'Bash curl https://internal.example/SECRET?token=abc');
@@ -36,8 +36,8 @@ test('nothing private is kept: no command, no file name, no prompt, only the kin
   log.note(a, T0 + 3000, 'mcp__github__get_issue SECRET');
   log.note(a, T0 + 4000, 'Read SECRET.env');
   const text = JSON.stringify(log.get(DAY));
-  assert.ok(!/SECRET|curl|example|token/.test(text), text);
-  assert.deepEqual(log.get(DAY).rooms[0].g, [[0, 'n'], [2, 'w'], [3, 'm']]);
+  assert.ok(!/SECRET|example|internal|token|https?:/.test(text), text);
+  assert.deepEqual(log.get(DAY).rooms[0].g, [[0, 'n', 'curl'], [2, 'w', 'WebFetch'], [3, 'm', 'github: get_issue']]);
 });
 
 test('a push is a ship, an error is an incident, and a burst counts once', () => {
@@ -145,7 +145,7 @@ test('fromReplay(): a transcript becomes a hall plus an estimated room per launc
   assert.equal(root.bornAt, T0, 'times are epoch milliseconds, whatever the transcript used');
   assert.ok(rooms.every((r) => typeof r.bornAt === 'number' && r.s.every((x) => Number.isFinite(x[0]))));
   assert.deepEqual(root.s.slice(0, 5).map((x) => x[1]), ['thinking', 'reading', 'spawning', 'coding', 'searching']);
-  assert.deepEqual(root.g, [[210, 'w']]);
+  assert.deepEqual(root.g, [[210, 'w', 'WebFetch']]);
   assert.equal(root.tools, 4, "tomorrow's event is not today's");
   assert.equal(kid.parentId, 'sess:abc123');
   assert.equal(kid.bornAt, T0 + 9000);
@@ -181,11 +181,11 @@ test('backfill(): fills a missing session, never replaces a live room, and puts 
 });
 
 test('signalOf(): an outside call is judged from the whole command, and only the answer is kept', () => {
-  assert.deepEqual(daylog.signalOf('Bash', { command: 'cd "D:/some/long/path/to/a/project" && curl -s http://localhost:3131/' }), { k: 'n', ship: false });
-  assert.deepEqual(daylog.signalOf('Bash', { command: 'cd /repo && git add -A && git commit -m x && git push origin main' }), { k: 'n', ship: true });
-  assert.deepEqual(daylog.signalOf('PowerShell', { command: 'cd D:\\repo; npm install' }), { k: 'n', ship: false });
-  assert.deepEqual(daylog.signalOf('WebFetch', { url: 'https://example.com' }), { k: 'w', ship: false });
-  assert.deepEqual(daylog.signalOf('mcp__github__list_issues', {}), { k: 'm', ship: false });
+  assert.deepEqual(daylog.signalOf('Bash', { command: 'cd "D:/some/long/path/to/a/project" && curl -s http://localhost:3131/' }), { k: 'n', ship: false, n: 'curl' });
+  assert.deepEqual(daylog.signalOf('Bash', { command: 'cd /repo && git add -A && git commit -m x && git push origin main' }), { k: 'n', ship: true, n: 'git push' });
+  assert.deepEqual(daylog.signalOf('PowerShell', { command: 'cd D:\\repo; npm install' }), { k: 'n', ship: false, n: 'npm install' });
+  assert.deepEqual(daylog.signalOf('WebFetch', { url: 'https://example.com' }), { k: 'w', ship: false, n: 'WebFetch' });
+  assert.deepEqual(daylog.signalOf('mcp__github__list_issues', {}), { k: 'm', ship: false, n: 'github: list_issues' });
   assert.equal(daylog.signalOf('Bash', { command: 'cd /repo && git status' }), null);
   assert.equal(daylog.signalOf('Read', { file_path: 'curl.md' }), null);
 });
@@ -201,4 +201,13 @@ test('note(): a signal from the bridge is logged even when the short log line hi
   assert.deepEqual(r.g, [[2, 'n']]);
   assert.equal(d.events.filter((e) => e[1] === 'ship').length, 1);
   assert.equal(JSON.stringify(d).includes('long/path'), false, 'the command itself is never stored');
+});
+
+test('signalName(): a call keeps its tool or command word, never the address or the arguments', () => {
+  assert.equal(daylog.signalName('WebFetch https://example.com/secret?token=abc'), 'WebFetch');
+  assert.equal(daylog.signalName('WebSearch how to x'), 'WebSearch');
+  assert.equal(daylog.signalName('mcp__claude_ai_docs__query the release notes'), 'docs: query');
+  assert.equal(daylog.signalName('Bash cd /repo && git  push origin main'), 'git push');
+  assert.equal(daylog.signalName('Bash curl -s https://example.com/private'), 'curl');
+  assert.equal(daylog.signalName('Read a.js'), '');
 });

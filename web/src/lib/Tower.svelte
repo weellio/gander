@@ -13,7 +13,7 @@
   import { buildClusters } from './procgroups.js';
   import AgentModal from './AgentModal.svelte';
 
-  let { agents = [], kiosk = false, overlay = false, procs = [] } = $props();
+  let { agents = [], kiosk = false, overlay = false, procs = [], onopen = null } = $props();
   // the Works: one running engine per background process, beside the towers
   let worksOn = $derived($towerProcs && procs.length > 0);
   let worksOpen = $state(false);
@@ -128,16 +128,17 @@
     }
   }
 
-  // ── pointer: drag and wheel move the camera (it comes back after 25 s); a click opens what is under it ──
+  // ── pointer: drag turns and tilts the view, shift-drag or the right button slides the town, the wheel moves in and out.
+  // A click from far off flies to that tower; a click on a room up close opens it. ──
   let down = null, hoverAt = 0;
   function at(e) { const rect = canvas.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; }
-  function onDown(e) { down = { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, moved: false }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} }
-  function onWheel(e) { if (!city) return; e.preventDefault(); city.zoom(e.deltaY); }
+  function onDown(e) { down = { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, moved: false, slide: e.shiftKey || e.button === 2 }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} }
+  function onWheel(e) { if (!city) return; e.preventDefault(); const [x, y] = at(e); city.zoom(e.deltaY, x, y, W, H); }
   function onMove(e) {
     if (fishbowl || kiosk) { chromeHidden = false; clearTimeout(hideTimer); hideTimer = setTimeout(() => (chromeHidden = true), 2600); }
     if (city && down) {
       if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 5) down.moved = true;
-      if (down.moved) { city.drag(e.clientX - down.px, e.clientY - down.py); pointing = false; }
+      if (down.moved) { (down.slide ? city.drag : city.turn)(e.clientX - down.px, e.clientY - down.py); pointing = false; }
       down.px = e.clientX; down.py = e.clientY;
       return;
     }
@@ -153,8 +154,10 @@
     const [x, y] = at(e), hit = city.pick(x, y, W, H);
     sigSel = null;
     if (!hit) return;
-    if (hit.station) openSignal(hit.station, x, y);
+    if (hit.panel) { if (onopen) onopen(hit.panel); }
+    else if (hit.station) openSignal(hit.station, x, y);
     else if (hit.proc) { if (!overlay) worksOpen = true; city.focusWorks(); }
+    else if (hit.tower && (!hit.room || city.far)) { selectedId = null; city.focusTower(hit.tower); }
     else if (hit.room) {
       const r = rooms.find((q) => q.id === hit.room);
       city.focusRoom(hit.room);
@@ -375,7 +378,7 @@
 </script>
 
 <div class="tower" class:overlay class:kiosk={kiosk || fishbowl} bind:this={wrap}>
-  <canvas bind:this={canvas} onwheel={onWheel} onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onpointerleave={() => (pointing = false)} class:point={pointing}
+  <canvas bind:this={canvas} oncontextmenu={(e) => e.preventDefault()} onwheel={onWheel} onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onpointerleave={() => (pointing = false)} class:point={pointing}
     aria-label="Tower view: {counts.towers} towers, {counts.rooms} rooms, {counts.working} working"></canvas>
   {#if failed}<div class="boot">{failed}</div>{:else if !ready}<div class="boot">Raising the city…</div>{/if}
   {#if cap && !exportOpen}
@@ -396,6 +399,9 @@
         <span class="sigtot">{sigSel.sum.total} call{sigSel.sum.total === 1 ? '' : 's'} today{sigSel.sum.last ? ' · last ' + clockOf(sigSel.sum.last) : ''}</span>
         <button class="x" onclick={() => (sigSel = null)} aria-label="Close">✕</button></div>
       <div class="sigwhat">{SIG_WHAT[sigSel.kind]}</div>
+      {#if sigSel.sum.names.length}
+        <div class="sigcalls top">{#each sigSel.sum.names.slice(0, 8) as c (c.name)}<span class="sigcall">{c.name}{#if c.count > 1}<b> ×{c.count}</b>{/if}</span>{/each}</div>
+      {/if}
       {#if !sigSel.rows.length}
         <div class="signone">No calls of this kind yet today. A train runs here when one happens.</div>
       {:else}
@@ -405,6 +411,9 @@
             {#if row.live}<span class="siglive">live</span>{/if}
             <span class="sigcount">{row.count}</span>
           </button>
+          {#if row.names && row.names.length}
+            <div class="sigcalls">{#each row.names.slice(0, 6) as c (c.name)}<span class="sigcall">{c.name}{#if c.count > 1}<b> ×{c.count}</b>{/if}</span>{/each}{#if row.names.length > 6}<span class="sigcall">+{row.names.length - 6} more</span>{/if}</div>
+          {/if}
         {/each}
         {#if sigSel.more}<div class="signone">and {sigSel.more} more room{sigSel.more === 1 ? '' : 's'}</div>{/if}
       {/if}
@@ -424,13 +433,16 @@
         <option value="today">Show: all of today</option><option value="live">Show: live only</option>
       </select>
       <label class="chip" title="The Works: one running engine beside the towers for each background process your sessions left running (dev servers, watchers, plugin runtimes). Click an engine for the list with Kill."><input type="checkbox" bind:checked={$towerProcs} /> 🏭 Works{procs.length ? ' ' + procs.length : ''}</label>
-      <button class="chip btn" onclick={fitAll} title="Back to the whole skyline">⤢ Fit</button>
+      <button class="chip btn" onclick={fitAll} title="Back to the whole town">⤢ Fit</button>
       <span class="sep"></span>
       <button class="chip btn hot" onclick={() => { exportOpen = true; exNote = ''; }} title="Record the day as a short video you can post">🎞 Time-lapse</button>
       <button class="chip btn" onclick={poster} title="Save the skyline as a picture">📸 Poster</button>
       <button class="chip btn" onclick={toggleFishbowl} title="Full screen, no controls, the director running. Good for a second monitor.">{fishbowl ? '✕ Leave fishbowl' : '⛶ Fishbowl'}</button>
       <button class="chip btn" onclick={copyOverlayLink} title="Copy a link that shows only the tower on a see-through background, for a stream overlay in OBS">📡 Stream overlay</button>
     </div>
+    {#if !overlay && !fishbowl && !kiosk}
+      <div class="howto">Drag: turn · Shift+drag: slide · Wheel: zoom · Click a tower: fly in · Click a landmark: open its panel · Fit: whole town</div>
+    {/if}
     {#if !counts.rooms && !emptyOff}
       <div class="empty">
         <button class="emptyx" onclick={closeEmpty} aria-label="Close this message" title="Close">✕</button>
@@ -515,6 +527,10 @@
   .sigwhat, .signone { font-size: 11px; line-height: 1.45; opacity: 0.75; }
   .sigrow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
     background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(201, 163, 90, 0.25); border-radius: 8px; padding: 5px 8px; }
+  .sigcalls { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px 10px; }
+  .sigcalls.top { margin: 6px 0; }
+  .sigcall { font-size: 10.5px; padding: 1px 6px; border-radius: 9px; background: rgba(201, 163, 90, 0.16); border: 1px solid rgba(201, 163, 90, 0.35); white-space: nowrap; }
+  .sigcall b { font-weight: 600; opacity: 0.8; }
   .sigrow:hover { background: rgba(201, 163, 90, 0.18); }
   .signame { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sigproj { opacity: 0.6; }
@@ -555,4 +571,5 @@
   .prog div { height: 100%; background: #f59e0b; }
   .exnote { font-size: 12.5px; color: rgba(241, 234, 216, 0.8); }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .howto { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: #e9d6ae; background: rgba(20, 16, 12, 0.6); padding: 3px 8px; border-radius: 6px; pointer-events: none; }
 </style>

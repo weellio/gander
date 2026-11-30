@@ -681,7 +681,7 @@
 
   <TeamsStrip {teams} />
   {#if $layout === 'tower'}
-    <div class="office-wrap"><Tower agents={shown} {procs} /></div>
+    <div class="office-wrap"><Tower agents={shown} {procs} onopen={(k) => (k === 'memory' ? openMemory() : k === 'config' ? openAppSettings() : openP(k))} /></div>
   {:else if shown.length === 0 && !procs.length}
     <div class="empty">No agents reporting yet. Run <code>/hooks</code> in a Claude Code session (or start a new one) to begin.</div>
   {:else if $layout === 'office'}

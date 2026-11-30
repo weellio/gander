@@ -276,19 +276,25 @@ export const SIGNALS = {
   n: { label: 'Network', color: '#fbbf24' },
 };
 // Who called outside, for one kind ('w' web, 'm' tools, 'n' network): a total, the last
-// moment, and one row per room, busiest first. The log holds no addresses, only that a call happened.
+// moment, one row per room, busiest first, and what was called by name (the tool, or the command word).
+// The log holds no addresses and no arguments.
 export function signalSummary(rooms, kind) {
-  const by = [];
+  const by = [], all = new Map();
   let total = 0, last = 0;
+  const ranked = (m) => [...m].map(([name, count]) => ({ name, count })).sort((x, y) => y.count - x.count || (x.name < y.name ? -1 : 1));
   for (const r of rooms || []) {
     let n = 0, at = 0;
-    for (const g of r.g || []) if (g[1] === kind) { n++; at = Math.max(at, r.bornAt + g[0] * 1000); }
+    const names = new Map();
+    for (const g of r.g || []) if (g[1] === kind) {
+      n++; at = Math.max(at, r.bornAt + g[0] * 1000);
+      if (g[2]) { names.set(g[2], (names.get(g[2]) || 0) + 1); all.set(g[2], (all.get(g[2]) || 0) + 1); }
+    }
     if (!n) continue;
     total += n; last = Math.max(last, at);
-    by.push({ id: r.id, count: n, last: at });
+    by.push({ id: r.id, count: n, last: at, names: ranked(names) });
   }
   by.sort((a, b) => b.count - a.count || b.last - a.last);
-  return { kind, total, last, by };
+  return { kind, total, last, by, names: ranked(all) };
 }
 export function signalKind(line) {
   const s = String(line || '');

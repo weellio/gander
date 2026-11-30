@@ -35,16 +35,30 @@ function signalKind(line) {
   if (/^(Bash|PowerShell)\s/i.test(s) && /(?:^|[\s;&|(])(curl|wget|gh|git\s+(push|pull|fetch|clone)|npm\s+(i|install|ci|publish)|pip3?\s+install|npx)\s/i.test(s.replace(/^\S+/, '') + ' ')) return 'n';
   return '';
 }
+// A short name for an outside call: the tool, or the command word. Never the address, never the arguments.
+//   WebFetch https://…            -> "WebFetch"
+//   mcp__github__list_issues      -> "github: list_issues"
+//   Bash cd repo && git push …    -> "git push"
+function signalName(line) {
+  const s = String(line || '');
+  let m = /^(WebFetch|WebSearch)\b/i.exec(s);
+  if (m) return /fetch/i.test(m[1]) ? 'WebFetch' : 'WebSearch';
+  m = /^mcp__([A-Za-z0-9_-]+?)__([A-Za-z0-9_-]+)/.exec(s);
+  if (m) return (m[1].replace(/^claude_ai_/i, '') + ': ' + m[2]).slice(0, 48);
+  if (/^mcp__/i.test(s)) return s.split(/\s/)[0].slice(5, 53);
+  m = /(?:^|[\s;&|(])(curl|wget|gh|git\s+(?:push|pull|fetch|clone)|npm\s+(?:i|install|ci|publish)|pip3?\s+install|npx)\s/i.exec(s.replace(/^\S+/, '') + ' ');
+  return m ? m[1].replace(/\s+/g, ' ').toLowerCase() : '';
+}
 function isShip(line) { return /^(Bash|PowerShell)\s(?:[\s\S]*[\s;&|(])?git\s+push\b/i.test(String(line || '')); }
 
 // The same two questions asked of a whole tool call. The log line is cut to about 40
 // characters, so `cd repo && git push` would be missed there; the hook event still has
-// the full command. Only the answer is kept ({ k, ship }), never the command.
+// the full command. Only the answer is kept ({ k, ship, n: a short name }), never the command.
 function signalOf(tool, input) {
   const cmd = input && typeof input.command === 'string' ? input.command : '';
   const line = String(tool || '') + (cmd ? ' ' + cmd.slice(0, 4000) : '');
   const k = signalKind(line), ship = isShip(line);
-  return k || ship ? { k: k || 'n', ship } : null;
+  return k || ship ? { k: k || 'n', ship, n: signalName(line) } : null;
 }
 
 // The bridge files every tool under coding, reading or testing. The Tower tells two
@@ -123,7 +137,7 @@ function createLog(file, opts = {}) {
     if (line) {
       r.tools = (r.tools || 0) + 1;
       const k = (sig && sig.k) || signalKind(line);
-      if (k && r.g.length < MAX_SIGNALS) r.g.push([t, k]);
+      if (k && r.g.length < MAX_SIGNALS) { const n = (sig && sig.n) || signalName(line); r.g.push(n ? [t, k, n] : [t, k]); }
       if ((sig && sig.ship) || isShip(line)) event('ship', now, r.id);
     }
     r.lastAt = now;
@@ -231,7 +245,7 @@ function fromReplay(rp, key) {
     if (e.kind === 'tool') {
       root.tools++;
       const k = signalKind(e.label);
-      if (k && root.g.length < MAX_SIGNALS) root.g.push([t, k]);
+      if (k && root.g.length < MAX_SIGNALS) { const n = signalName(e.label); root.g.push(n ? [t, k, n] : [t, k]); }
       if (state === 'spawning') {
         const next = evs.slice(i + 1).find((x) => x.state !== 'spawning');
         const span = Math.max(60000, Math.min(600000, next ? next.at - e.at : 180000));
@@ -250,4 +264,4 @@ function fromReplay(rp, key) {
   return rooms;
 }
 
-module.exports = { createLog, fromReplay, dayKey, signalKind, signalOf, isShip, refineState, MAX_STEPS };
+module.exports = { createLog, fromReplay, dayKey, signalKind, signalName, signalOf, isShip, refineState, MAX_STEPS };

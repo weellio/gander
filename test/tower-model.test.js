@@ -252,3 +252,14 @@ test('signalKind() and isShip(): a network command is seen after a cd or inside 
   assert.equal(M.isShip('Bash git push'), true);
   assert.equal(M.isShip('Bash echo done'), false);
 });
+
+test('signalSummary(): names what was called, per room and overall; old entries without a name still count', () => {
+  const rooms = [
+    { id: 'a', bornAt: 1000, g: [[1, 'm', 'docs: query'], [2, 'm', 'docs: query'], [3, 'm', 'tracker: list'], [4, 'w', 'WebFetch'], [5, 'm']] },
+    { id: 'b', bornAt: 1000, g: [[1, 'm', 'tracker: list']] },
+  ];
+  const s = M.signalSummary(rooms, 'm');
+  assert.equal(s.total, 5);
+  assert.deepEqual(s.by[0].names, [{ name: 'docs: query', count: 2 }, { name: 'tracker: list', count: 1 }]);
+  assert.deepEqual(s.names, [{ name: 'docs: query', count: 2 }, { name: 'tracker: list', count: 2 }]);
+});

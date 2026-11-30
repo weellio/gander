@@ -1,6 +1,6 @@
-// The Tower view in 3D: a machine city in the round. The towers stand in a ring
-// that faces inward, and the camera pivots from the middle, so whatever it looks
-// at is large. Every project is a tower of open rooms, every agent a goose at
+// The Tower view in 3D: a machine town on a grid, seen from above. The towers stand
+// in streets, one behind the other, all facing the front; the camera looks down on
+// the whole town and flies in to whatever is picked. Every project is a tower of open rooms, every agent a goose at
 // work in one, every background process a running engine in the Works, and every
 // call that leaves the machine a canister in a copper pipe and a train to a sky
 // station and back. Geese travel: a new sub-agent rides the elevator up from the
@@ -27,7 +27,11 @@ import { STATE_COLORS, STATE_LABEL } from '../states.js';
 
 const ZP = -DEPTH / 2 - 0.55;                 // the pipe lane behind a tower (tower-local z)
 const GAP = 2.6;                              // between neighbours on the ring
-const BACK = 10, LIFT = 2;                    // each rear row stands this much further out and higher
+const PITCH = 12;                             // from one street of towers to the next one behind it
+const PAD = 0.35;                             // every tower stands on a stone lot this high
+const ZM = -DEPTH / 2 - 2.0;                  // the steam main behind a row (tower-local z)
+const PLAZA_Z = 8.5, FRONT_Z = 17;             // the square in front of the first street, and the track beyond it
+const TRAIN_SPEED = 9;
 const RAILY = 3.2, MAINY = RAILY - 0.62;      // the viaduct's deck, and the steam main slung under it
 // where in a room each kind of work happens (fraction of its width), and which way the goose faces there
 const SPOT = { idle: [0.5, 0], thinking: [0.5, 0], coding: [0.3, 1], reading: [0.6, 1], running: [0.2, -1], searching: [0.72, 1], spawning: [0.8, 1], testing: [0.54, 1], error: [0.5, 0], done: [0.5, 0], awaiting: [0.84, 0] };
@@ -76,6 +80,11 @@ export function createCity(canvas, opts = {}) {
 
   const world = new THREE.Group(); scene.add(world);
   const ringG = new THREE.Group(); world.add(ringG);            // the mains and the stations' pipes
+  const blocksG = new THREE.Group(); if (!overlay) world.add(blocksG);   // the streets of small houses round the town
+  let blocksKey = '';
+  const marks = [];                          // landmarks on the square: each opens one of the dashboard's own panels
+  const roofGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 3).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2);   // a ridge roof: 1 long, 0.75 tall, 0.866 deep
+  const windowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffc66b').multiplyScalar(1.35), toneMapped: false });
   const smoke = makeParticles(1600, false), sparks = makeParticles(1400, true);
   scene.add(smoke.points, sparks.points);
   const works = makeWorks();
@@ -105,7 +114,10 @@ export function createCity(canvas, opts = {}) {
   const views = new Map();                   // room id -> view
   const slots = new Map();                   // tower id (or 'works') -> its place on the ring
   let data = { rooms: [], layout: { cells: new Map(), towers: [] }, clusters: [], sky: null, hide: false, aliases: null, motion: true, counts: {} };
-  let layoutKey = '', known = null, R = 18, span = 1, full = false, mainY = 9, stationAng = {}, geoArc = null, railR = 23, leaks = [];
+  let layoutKey = '', known = null, mainY = 9, leaks = [];
+  // the town's edges (hx: half its width, zf/zb: front and back, cz: the middle, top: its tallest roof), and the railway loop
+  let town = { hx: 20, zf: FRONT_Z, zb: -8, cz: 7, top: 6, rows: 1 }, loop = null, railDist = 0, railN = 0, stationS = {}, sideS = null;
+  const tasks = [];
   let last = 0, now = 0, skyKey = '', nightK = 0;
   const haze = new THREE.Color(0x8fa3ad);
 
@@ -222,39 +234,35 @@ export function createCity(canvas, opts = {}) {
     // who stands on the ring, in order: the Works, then each tower
     // Who stands where. The front ring holds the Works and every tower with someone still in it. A tower whose
     // work is over steps back onto a terrace behind, so a long day reads as a town and not as one long row.
+    // Who stands where. The town is a grid: streets of lots, one behind the other. Towers with someone still at
+    // work take the front streets, and the ones whose work is over stand on the streets behind.
     const rowOf = rowsFor(layout.towers);
     const items = [];
-    if (worksOn) items.push({ id: 'works', w: works.width + 1.2, row: 0 });
+    if (worksOn) items.push({ id: 'works', w: works.width + 1.2, live: true });
     let top = 3;
-    for (const t of layout.towers) { const row = rowOf.get(t.id) || 0; items.push({ id: t.id, w: t.w * S + 1.8, t, row }); for (const id of t.ids) { const c = layout.cells.get(id); if (c) top = Math.max(top, -c.y * S + (row ? LIFT : 0)); } }
-    const front = items.filter((i) => !i.row), rear = items.filter((i) => i.row), gap = rear.length ? GAP + 1.6 : GAP;
-    const total = front.reduce((a, i) => a + i.w + gap, 0) || 10;
-    R = Math.max(15, total / (2 * Math.PI));
-    full = total > 2 * Math.PI * R * 0.82;
-    if (full) R = total / (2 * Math.PI);
-    span = total / R;
+    for (const t of layout.towers) { items.push({ id: t.id, w: t.w * S + 1.8, t, live: !rowOf.get(t.id) }); for (const id of t.ids) { const c = layout.cells.get(id); if (c) top = Math.max(top, -c.y * S + PAD); } }
+    const order = items.filter((i) => i.live).concat(items.filter((i) => !i.live));
+    const totalW = order.reduce((a, i) => a + i.w + GAP, 0);
+    const rowW = Math.max(30, Math.sqrt(totalW * PITCH * 2.1));          // about twice as wide as it is deep
+    const lines = [[]]; let used = 0;
+    for (const it of order) { if (used && used + it.w + GAP > rowW) { lines.push([]); used = 0; } lines[lines.length - 1].push(it); used += it.w + GAP; }
+    let widest = 12;
+    lines.forEach((line, r) => {
+      const w = line.reduce((a, i) => a + i.w + GAP, 0); widest = Math.max(widest, w);
+      let x = -w / 2;
+      for (const it of line) { it.x = x + (it.w + GAP) / 2; it.z = -r * PITCH; it.row = r; x += it.w + GAP; }
+    });
+    const HX = widest / 2 + 6, ZF = FRONT_Z, ZB = -(lines.length - 1) * PITCH - 8;
     mainY = top + 2.6;
-    railR = R + 4.8;
-    plaza.layout(R);
-    const bounds = [];                          // the gaps between front neighbours: a rear tower shows best through one
-    { let acc = -total / 2; if (!full) bounds.push(acc / R);
-      for (const it of front) { it.ang = (acc + (it.w + gap) / 2) / R; it.rad = R; it.lift = 0; acc += it.w + gap; bounds.push(acc / R); } }
-    { const room = full ? 2 * Math.PI : Math.max(span, 1.3) + 0.5, q = rear.slice(); let row = 1;
-      while (q.length) {
-        const rad = R + BACK * row, line = []; let used = 0;
-        while (q.length && (!line.length || (used + q[0].w + 1.4) / rad <= room)) { used += q[0].w + 1.4; line.push(q.shift()); }
-        if (row === 1 && line.length <= bounds.length) line.forEach((it, j) => { it.ang = bounds[Math.min(bounds.length - 1, Math.floor(((j + 0.5) * bounds.length) / line.length))]; });
-        else { const pad = Math.max(0, (room * rad - used) / line.length); let a = -(used + pad * line.length) / 2 + (row % 2 ? 0 : 1.2); for (const it of line) { it.ang = (a + (it.w + 1.4 + pad) / 2) / rad; a += it.w + 1.4 + pad; } }
-        for (const it of line) { it.rad = rad; it.lift = LIFT * row; }
-        row++;
-      } }
+    town = { hx: HX, zf: ZF, zb: ZB, cz: (ZF + ZB) / 2, top, rows: lines.length };
+    plaza.root.position.set(0, 0, PLAZA_Z); plaza.layout(10);
 
     const stiltY = U.stilt * S;
     let lampN = 0;
     for (const it of items) {
-      const ang = it.ang, lift = it.lift;
-      const g = new THREE.Group(); g.position.copy(dirOf(ang).multiplyScalar(it.rad)).setY(lift); g.rotation.y = -ang; world.add(g);
-      const slot = { g, ang, rad: it.rad, lift, w: it.w, top: 4, id: it.id, cage: null, cageY: 0, statics: [] };
+      const lift = it.id === 'works' ? 0 : PAD;
+      const g = new THREE.Group(); g.position.set(it.x, lift, it.z); world.add(g);
+      const slot = { g, x: it.x, z: it.z, row: it.row, lift, w: it.w, top: 4, id: it.id, cage: null, cageY: 0, statics: [] };
       slots.set(it.id, slot);
       if (it.id === 'works') { g.add(works.root); works.root.position.set(0, 0, 0.9); slot.top = 7; slot.inlet = works.inlet().add(works.root.position); continue; }
       const t = it.t, tw = t.w * S, tcx = (t.x + t.w / 2) * S;
@@ -322,53 +330,151 @@ export function createCity(canvas, opts = {}) {
       for (const fy of floors.keys()) { add(box(MAT.wood, 0.75, 0.06, 0.7, px - 0.45, fy + 0.03, pz)); add(box(MAT.wood, 0.55, 0.06, 0.8, ex + 0.62, fy + 0.03, ez)); }
       // the riser at the back: every pipe from this tower goes up or down this one
       slot.rx = -tw / 2 - 0.3;
-      slot.linkY = MAINY - lift; slot.linkZ = it.rad - railR;
+      slot.linkY = MAINY - lift; slot.linkZ = ZM;
+      // the whole tower answers a click, so a tap from far away flies to it
+      slot.hit = box(new THREE.MeshBasicMaterial({ visible: false }), tw + 2, ttop + 1.6, DEPTH + 1, 0, (ttop + 1.6) / 2, 0); slot.hit.userData.towerId = it.id; g.add(slot.hit);
       add(pipeRun([[slot.rx, Math.max(ttop - 0.3, slot.linkY + 0.5), ZP], [slot.rx, slot.linkY, ZP], [slot.rx, slot.linkY, slot.linkZ]], 0.085));
       shadows(g);
     }
-    // The railway: an iron viaduct behind the front row. Trains on it carry what goes out to the world, and the
-    // steam main slung under its deck carries shell work down to the Works.
+    // The railway: an iron viaduct in one loop round the whole town. Trains go round it one way, evenly spaced,
+    // so two never share a place. A steam main runs behind every street to the loop; canisters ride it to the
+    // trains, and shell work rides it down to the Works.
     world.updateMatrixWorld(true);
-    const pad = 7 / railR, aS = full ? -Math.PI : -span / 2 - pad, aE = full ? Math.PI : span / 2 + pad;
-    const arc = (from, to, y, rad = railR, step = 0.1) => { const n = Math.max(2, Math.ceil(Math.abs(to - from) / step)), pts = []; for (let i = 0; i <= n; i++) pts.push(dirOf(from + (to - from) * (i / n)).multiplyScalar(rad).setY(y)); return pts; };
-    geoArc = arc;
-    const rail = new THREE.Group(), line = arc(aS, aE, RAILY, railR, 0.05);
-    const out = (p, o, y) => V(p.x, 0, p.z).normalize().multiplyScalar(railR + o).setY(y);
-    for (let i = 1; i < line.length; i++) {
-      const a = line[i - 1], b = line[i];
-      rail.add(beam(MAT.woodDark, out(a, 0, RAILY - 0.06), out(b, 0, RAILY - 0.06), 1.3, 0.1));
-      for (const o of [-0.34, 0.34]) rail.add(beam(MAT.darkIron, out(a, o, RAILY + 0.03), out(b, o, RAILY + 0.03), 0.07, 0.08));
-      for (const o of [-0.62, 0.62]) rail.add(beam(MAT.iron, out(a, o, RAILY - 0.3), out(b, o, RAILY - 0.3), 0.08, 0.38));
-      rail.add(beam(MAT.wood, out(a, -0.52, RAILY + 0.005), out(a, 0.52, RAILY + 0.005), 0.2, 0.05));
+    const CR = 4, lp = [];
+    const put = (x, z) => { const q = V(x, 0, z); if (!lp.length || lp[lp.length - 1].distanceTo(q) > 0.05) lp.push(q); };
+    const run = (x0, z0, x1, z1) => { const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 1.25)); for (let i = 0; i <= n; i++) put(x0 + (x1 - x0) * (i / n), z0 + (z1 - z0) * (i / n)); };
+    const bend = (cx, cz, a0) => { for (let i = 1; i < 6; i++) { const a = a0 - (i / 6) * Math.PI / 2; put(cx + Math.cos(a) * CR, cz + Math.sin(a) * CR); } };
+    run(-HX + CR, ZF, HX - CR, ZF); bend(HX - CR, ZF - CR, Math.PI / 2);          // along the front, left to right
+    run(HX, ZF - CR, HX, ZB + CR); bend(HX - CR, ZB + CR, 0);                     // up the right side
+    run(HX - CR, ZB, -HX + CR, ZB); bend(-HX + CR, ZB + CR, -Math.PI / 2);        // back along the rear
+    run(-HX, ZB + CR, -HX, ZF - CR); bend(-HX + CR, ZF - CR, Math.PI);            // down the left side
+    if (lp[lp.length - 1].distanceTo(lp[0]) < 0.05) lp.pop();
+    const LN = lp.length, nrm = lp.map((p, i) => { const a = lp[(i + LN - 1) % LN], b = lp[(i + 1) % LN], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return V(-dz / l, 0, dx / l); });   // points away from the town
+    const off = (i, o, y) => V(lp[i].x + nrm[i].x * o, y, lp[i].z + nrm[i].z * o);
+    const rail = new THREE.Group();
+    for (let i = 0; i < LN; i++) {
+      const j = (i + 1) % LN;
+      rail.add(beam(MAT.woodDark, off(i, 0, RAILY - 0.06), off(j, 0, RAILY - 0.06), 1.3, 0.1));
+      for (const o of [-0.34, 0.34]) rail.add(beam(MAT.darkIron, off(i, o, RAILY + 0.03), off(j, o, RAILY + 0.03), 0.07, 0.08));
+      for (const o of [-0.62, 0.62]) rail.add(beam(MAT.iron, off(i, o, RAILY - 0.3), off(j, o, RAILY - 0.3), 0.08, 0.38));
+      rail.add(beam(MAT.wood, off(i, -0.52, RAILY + 0.005), off(i, 0.52, RAILY + 0.005), 0.2, 0.05));
       if (i % 3 === 1) {
-        for (const o of [-1, 1]) rail.add(rod(MAT.iron, out(a, o * 0.6, RAILY - 0.48), out(a, o * 1.05, 0), 0.07));
-        rail.add(rod(MAT.darkIron, out(a, -0.7, RAILY * 0.66), out(a, 0.98, 0.2), 0.035), rod(MAT.darkIron, out(a, 0.7, RAILY * 0.66), out(a, -0.98, 0.2), 0.035), rod(MAT.iron, out(a, -0.74, RAILY * 0.6), out(a, 0.74, RAILY * 0.6), 0.045));
+        for (const o of [-1, 1]) rail.add(rod(MAT.iron, off(i, o * 0.6, RAILY - 0.48), off(i, o * 1.05, 0), 0.07));
+        rail.add(rod(MAT.darkIron, off(i, -0.7, RAILY * 0.66), off(i, 0.98, 0.2), 0.035), rod(MAT.darkIron, off(i, 0.7, RAILY * 0.66), off(i, -0.98, 0.2), 0.035), rod(MAT.iron, off(i, -0.74, RAILY * 0.6), off(i, 0.74, RAILY * 0.6), 0.045));
       }
     }
-    if (!full) for (const e of [line[0], line[line.length - 1]]) rail.add(box(MAT.rust, 0.5, 0.5, 0.5, e.x, RAILY + 0.3, e.z));
-    const mainLine = arc(aS, aE, MAINY, railR, 0.05);
+    const mainLine = lp.map((p) => V(p.x, MAINY, p.z)); mainLine.push(mainLine[0].clone());
     rail.add(pipeRun(mainLine, 0.15));
-    leaks = mainLine.filter((_, i) => i % 7 === 3);
+    leaks = mainLine.filter((_, i) => i % 9 === 4);
+    // the steam main behind every street, on iron posts, from one side of the loop to the other
+    for (let r = 0; r < lines.length; r++) {
+      const z = -r * PITCH + ZM;
+      rail.add(pipeRun([[-HX, MAINY, z], [HX, MAINY, z]], 0.12));
+      for (let x = -HX + 3.5; x < HX - 2; x += 7) rail.add(box(MAT.iron, 0.12, MAINY, 0.12, x, MAINY / 2, z));
+    }
     const ws = slots.get('works');
     if (ws) {
-      const zl = R - railR;
-      ws.feed = [V(ws.inlet.x, MAINY, zl), V(ws.inlet.x, ws.inlet.y, zl), ws.inlet.clone()].map((q) => ws.g.localToWorld(q));
+      ws.feed = [V(ws.inlet.x, MAINY, ZM), V(ws.inlet.x, ws.inlet.y, ZM), ws.inlet.clone()].map((q) => ws.g.localToWorld(q));
       rail.add(pipeRun(ws.feed, 0.12));
     }
     fuse(rail); ringG.add(rail);
-    stationAng = full ? { w: -2.09, m: 0, n: 2.09 } : { w: -span / 2 + span * 0.2, m: 0, n: -span / 2 + span * 0.82 };
+    // the loop as a path the trains follow, and how far round it each place is
+    const lens = [0]; for (let i = 1; i <= LN; i++) lens.push(lens[i - 1] + lp[i % LN].distanceTo(lp[i - 1]));
+    loop = makePath(lp.concat([lp[0]]).map((p) => V(p.x, RAILY + 0.07, p.z)));
+    const nearest = (x, z) => { let b = 0, bd = Infinity; for (let i = 0; i < LN; i++) { const d = (lp[i].x - x) ** 2 + (lp[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } } return b; };
+    sideS = (x, z) => lens[nearest(x, z)];
+    railN = clamp(Math.round(loop.total / 42), 3, trains.length);
+    tasks.length = 0; for (const tr of trains) { tr.load = 0; tr.setColor('#ffd98a'); }
+    // the stations stand outside the loop: the airship on the left, the semaphore on the right, the clock tower at the back
+    const spot = { w: nearest(-HX, town.cz), m: nearest(0, ZB), n: nearest(HX, town.cz) };
+    stationS = {};
     for (const k of Object.keys(stations)) {
-      const st = stations[k], base = clamp(mainY - st.height - 1, 0, 3.5), a = stationAng[k], p = dirOf(a).multiplyScalar(railR + 2.6);
-      st.root.position.set(p.x, base, p.z); st.root.rotation.y = -a;
-      const pl = new THREE.Group(); pl.position.set(p.x, 0, p.z); pl.rotation.y = -a;
+      const st = stations[k], base = clamp(mainY - st.height - 1, 0, 3.5), i = spot[k], p = off(i, 2.6, 0), ry = Math.atan2(-nrm[i].x, -nrm[i].z);
+      stationS[k] = lens[i];
+      st.root.position.set(p.x, base, p.z); st.root.rotation.y = ry;
+      const pl = new THREE.Group(); pl.position.set(p.x, 0, p.z); pl.rotation.y = ry;
       if (base > 0.05) { for (const [dx, dz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) pl.add(box(MAT.iron, 0.14, base, 0.14, dx, base / 2, dz)); for (let y = 1.2; y < base; y += 2.4) pl.add(box(MAT.darkIron, 1.2, 0.1, 1.2, 0, y, 0)); }
-      // a platform beside the track, where the train stops
+      // a platform beside the track, where the train passes
       pl.add(box(MAT.wood, 3.0, 0.1, 1.7, 0, RAILY - 0.05, 1.1), box(MAT.brass, 3.0, 0.05, 0.05, 0, RAILY + 0.75, 0.3));
       for (const dx of [-1.45, 0, 1.45]) pl.add(box(MAT.darkIron, 0.06, 0.75, 0.06, dx, RAILY + 0.37, 0.3));
       for (const dx of [-1.3, 1.3]) pl.add(box(MAT.iron, 0.1, RAILY, 0.1, dx, RAILY / 2, 1.7));
       fuse(pl); ringG.add(pl);
     }
+    // Landmarks on the square. Each one is a door into the dashboard: click it and its panel opens.
+    marks.length = 0;
+    if (!overlay) {
+      const defs = [['config', 'TOWN HALL · settings', 'hall'], ['usage', 'BANK · costs', 'bank'], ['memory', 'LIBRARY · memory', 'library'], ['queue', 'DEPOT · task queue', 'depot'], ['safety', 'WATCH · safety', 'watch'], ['board', 'NOTICE BOARD', 'board']];
+      const per = clamp(Math.floor((HX - 9.5) / 6), 0, 3);
+      defs.slice(0, per * 2).forEach(([panel, text, kind], i) => {
+        const g = new THREE.Group(), st = new THREE.Group(); g.add(st);
+        g.position.set((i % 2 ? 1 : -1) * (9.5 + Math.floor(i / 2) * 6), 0, PLAZA_Z + 1);
+        const a = (o) => { st.add(o); return o; };
+        let top = 4;
+        a(box(MAT.stone, 5, 0.22, 4.6, 0, 0.11, 0));
+        if (kind === 'hall') {
+          a(box(MAT.stone, 4.2, 3, 3.4, 0, 1.72, 0)); a(box(MAT.tin, 4.4, 0.14, 3.6, 0, 3.29, 0)); a(mesh(roofGeo, MAT.rust, 4.5, 1.2 / 0.75, 3.7 / 0.866, 0, 3.36 + 0.4, 0));
+          a(box(MAT.woodDark, 0.9, 1.6, 0.08, 0, 1.02, 1.72)); for (const dx of [-1.5, -0.9, 0.9, 1.5]) a(box(windowMat, 0.4, 0.9, 0.06, dx, 1.9, 1.72));
+          a(mesh(GEO.cyl, MAT.iron, 0.07, 2.2, 0.07, 0, 5.4, 0)); a(box(MAT.orange, 0.8, 0.45, 0.04, 0.44, 6.2, 0)); top = 6.4;
+        } else if (kind === 'bank') {
+          a(box(MAT.stone, 4, 2.8, 3.2, 0, 1.62, -0.2)); a(box(MAT.stone, 4.6, 0.3, 4, 0, 3.17, 0));
+          for (const dx of [-1.6, -0.55, 0.55, 1.6]) a(mesh(GEO.cyl, MAT.brass, 0.3, 2.8, 0.3, dx, 1.62, 1.6));
+          a(mesh(GEO.sphere, MAT.brass, 2.4, 1.7, 2.4, 0, 3.3, -0.2)); a(box(MAT.woodDark, 0.9, 1.7, 0.08, 0, 1.07, 1.42)); top = 4.3;
+        } else if (kind === 'library') {
+          a(box(MAT.brick, 4.2, 3.4, 3.2, 0, 1.92, 0)); a(mesh(roofGeo, MAT.rust, 4.6, 1.3 / 0.75, 3.6 / 0.866, 0, 3.62 + 0.43, 0));
+          for (let k = 0; k < 5; k++) a(box(windowMat, 0.42, 1.9, 0.06, -1.6 + k * 0.8, 2.0, 1.62));
+          for (const dx of [-1.5, 1.5]) a(box(MAT.brick, 0.4, 1.3, 0.4, dx, 4.5, -0.6)); top = 5.2;
+        } else if (kind === 'depot') {
+          a(box(MAT.wood, 4.4, 2.2, 3.6, 0, 1.32, -0.2)); a(mesh(roofGeo, MAT.tin, 4.8, 1.0 / 0.75, 4 / 0.866, 0, 2.42 + 0.33, -0.2));
+          a(box(MAT.darkIron, 2, 1.7, 0.08, 0, 1.07, 1.62)); for (const [dx, dy] of [[-1.7, 0.5], [-1.1, 0.5], [-1.4, 1.1], [1.6, 0.5]]) a(box(MAT.woodDark, 0.56, 0.56, 0.56, dx, dy, 2.0)); top = 3.6;
+        } else if (kind === 'watch') {
+          a(box(MAT.stone, 1.8, 6, 1.8, 0, 3.22, 0)); a(box(MAT.wood, 2.6, 0.2, 2.6, 0, 6.3, 0)); for (const [dx, dz] of [[-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]]) a(box(MAT.iron, 0.08, 1.1, 0.08, dx, 6.9, dz));
+          a(mesh(GEO.cone, MAT.brass, 3.2, 1.2, 3.2, 0, 8.0, 0)); a(mesh(GEO.sphere, glow('#ef4444', 1.6), 0.5, 0.5, 0.5, 0, 6.9, 0)); a(box(windowMat, 0.4, 0.8, 0.06, 0, 3.4, 0.92)); top = 8.6;
+        } else {
+          for (const dx of [-1.3, 1.3]) a(box(MAT.wood, 0.18, 2.9, 0.18, dx, 1.67, 0)); a(box(MAT.woodDark, 2.9, 1.7, 0.12, 0, 2.1, 0)); a(mesh(roofGeo, MAT.rust, 3.3, 0.4 / 0.75, 0.7 / 0.866, 0, 3.0 + 0.13, 0));
+          for (const [dx, dy] of [[-0.9, 2.4], [-0.2, 2.5], [0.6, 2.35], [-0.6, 1.75], [0.3, 1.7], [1.0, 1.85]]) a(box(MAT.white, 0.5, 0.42, 0.03, dx, dy, 0.08)); top = 3.3;
+        }
+        fuse(st); shadows(st);
+        const sign = makeLabel({ h: 0.34, style: 'brass', max: 26, minPx: 13 }); sign.userData.set(text, '#f6e3b4'); sign.position.set(0, top + 0.5, 0); g.add(sign);
+        const hit = box(new THREE.MeshBasicMaterial({ visible: false }), 4.6, top, 4.2, 0, top / 2, 0); hit.userData.panel = panel; hit.userData.mark = { x: g.position.x, z: g.position.z, top }; g.add(hit); marks.push(hit);
+        ringG.add(g);
+      });
+    }
     shadows(ringG);
+    // The land round the town: streets of small houses on a grid, so the town stands in a city and not on bare ground.
+    { const key = 'v2|' + HX.toFixed(1) + '|' + ZB + '|' + (art.rooms ? 'a' : '');
+      if (key !== blocksKey) {
+        blocksKey = key;
+        blocksG.traverse((m) => { if (m.isMesh && m.userData.own) m.geometry.dispose(); }); blocksG.clear();
+        const hg = new THREE.Group(), walls = [MAT.brick, MAT.wood, MAT.tin, MAT.stone, MAT.woodDark];
+        let seed = 1234567;
+        const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+        // Blocks of two or three houses with an avenue between blocks; each house a little off its mark and a little turned.
+        const xs = [], zs = [];
+        { let x = 0, n = 0; while (x < HX + 86) { xs.push(x); n++; x += 6.6 + rnd() * 1.6 + (n % 3 === 0 ? 4.2 : 0.9); } }
+        { let z = ZB - 78, n = 0; while (z < ZF + 34) { zs.push(z); n++; z += 7.4 + rnd() * 1.4 + (n % 2 === 0 ? 4.6 : 0.8); } }
+        const cols = xs.slice(1).map((x) => -x).reverse().concat(xs);
+        const keep = [[-HX - 2.6, town.cz], [HX + 2.6, town.cz], [0, ZB - 2.6]];
+        const turned = (m, ry) => { m.rotation.y = ry; return m; };
+        for (const gx of cols) for (const gz of zs) {
+          const r1 = rnd(), r2 = rnd(), r3 = rnd(), r4 = rnd(), r5 = rnd(), r6 = rnd(), r7 = rnd();
+          const x = gx + (r6 - 0.5) * 1.5, z = gz + (r7 - 0.5) * 1.6;
+          if (Math.abs(x) < HX + 7.5 && z > ZB - 7.5 && z < ZF + 7.5) continue;                 // the town itself
+          if (keep.some(([kx, kz]) => Math.hypot(x - kx, z - kz) < 9)) continue;                  // the stations
+          if (r1 < 0.16) continue;                                                              // a yard here and there
+          const side = r1 > 0.86, ry = (r2 - 0.5) * 0.22 + (side ? Math.PI / 2 : 0);              // one in seven stands side on
+          const w = 3.6 + r2 * 2.2, d = 3.6 + r3 * 2.0, h = 2.2 + r4 * r4 * 7, rh = 1.0 + r5 * 1.2, wall = walls[Math.floor(r1 * 97) % walls.length];
+          const hs = new THREE.Group(); hs.position.set(x, 0, z); hs.rotation.y = ry; hg.add(hs);
+          hs.add(box(MAT.stone, w + 1.1, 0.22, d + 1.1, 0, 0.11, 0));                             // its lot
+          hs.add(box(wall, w, h, d, 0, 0.22 + h / 2, 0));
+          hs.add(mesh(roofGeo, MAT.rust, w + 0.5, rh / 0.75, (d + 0.5) / 0.866, 0, 0.22 + h + rh / 3, 0));
+          hs.add(box(MAT.brick, 0.42, 1.2, 0.42, w * (r3 - 0.5) * 0.6, 0.22 + h + rh * 0.75, -d * 0.2));
+          const wc = Math.max(2, Math.round(w / 1.5)), wr = Math.max(1, Math.floor((h - 0.6) / 1.9));
+          for (let i = 0; i < wc; i++) for (let j = 0; j < wr; j++) if (rnd() < 0.7) hs.add(box(windowMat, 0.5, 0.75, 0.06, -w / 2 + (w * (i + 0.5)) / wc, 0.22 + 1.2 + j * 1.9, d / 2 + 0.02));
+          if (r5 > 0.8) { hs.add(mesh(GEO.cyl, MAT.copper, 1.5, 1.6, 1.5, -w * 0.2, 0.22 + h + 1.5, d * 0.1)); for (const [dx, dz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) hs.add(box(MAT.iron, 0.1, 0.9, 0.1, -w * 0.2 + dx, 0.22 + h + 0.4, d * 0.1 + dz)); }
+        }
+        fuse(hg); blocksG.add(hg);
+        blocksG.traverse((m) => { if (m.isMesh) m.receiveShadow = true; });
+      } }
     // rooms
     const seen = new Set();
     for (const r of data.rooms) {
@@ -387,54 +493,59 @@ export function createCity(canvas, opts = {}) {
     for (const [id, v] of views) if (!seen.has(id)) { v.g.removeFromParent(); views.delete(id); }
     known = new Set(seen);
     world.updateMatrixWorld(true);
-    const half = R + 16;
-    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 260 });
+    const half = Math.max(town.hx, (town.zf - town.zb) / 2) + 14;
+    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 420 });
+    skyKey = '';                                 // the sun follows the middle of the town
     sun.shadow.camera.updateProjectionMatrix();
   }
 
   // ── canisters in the pipes, trains on the viaduct ──────────────────────────────────────────
-  const angOf = (p) => Math.atan2(p.x, -p.z);
-  function ringLeg(fromWorld, toAng, y) {
-    const a = angOf(fromWorld); let d = full ? wrap(toAng - a) : toAng - a;
-    if (Math.abs(d) < 0.03) d = 0.03;
-    return [fromWorld.clone().setY(y)].concat(geoArc(a, a + d, y));
-  }
-  // out of a room: along the back wall to the tower's riser, to the level of the viaduct, and across to it
+  // out of a room: along the back wall to the tower's riser, down to the steam main behind its street
   function pipeOut(v, k) {
     const sl = v.slot, ly = v.g.position.y + v.h * k, lx = v.g.position.x;
     return [V(lx, ly, 0), V(lx, ly, ZP), V(sl.rx, ly, ZP), V(sl.rx, sl.linkY, ZP), V(sl.rx, sl.linkY, sl.linkZ)].map((q) => sl.g.localToWorld(q));
   }
+  // to the railway: along the street's main to the nearer side of the loop, and up to the track
   function journey(v, kind) {
-    const sl = v.slot; if (!stations[kind] || !sl || sl.linkY === undefined || !geoArc) return null;
-    const pts = pipeOut(v, 0.5);
-    return { pipe: makePath(pts), rail: makePath(ringLeg(pts[4], stationAng[kind], RAILY + 0.07)) };
+    const sl = v.slot; if (!stations[kind] || !sl || sl.linkY === undefined || !loop) return null;
+    const pts = pipeOut(v, 0.5), a = pts[4], sx = (a.x >= 0 ? 1 : -1) * town.hx;
+    return { pipe: makePath(pts.concat([V(sx, MAINY, a.z), V(sx, RAILY + 0.3, a.z)])), s: sideS(sx, a.z) };
   }
   function pathToWorks(v) {
-    const sl = v.slot, ws = slots.get('works'); if (!sl || !ws || !ws.feed || sl.linkY === undefined || !geoArc) return null;
-    const pts = pipeOut(v, 0.3);
-    return makePath(pts.concat(ringLeg(pts[4], angOf(ws.feed[0]), MAINY), ws.feed));
+    const sl = v.slot, ws = slots.get('works'); if (!sl || !ws || !ws.feed || sl.linkY === undefined || !loop) return null;
+    const pts = pipeOut(v, 0.3), a = pts[4], f = ws.feed[0];
+    if (Math.abs(a.z - f.z) < 0.5) return makePath(pts.concat(ws.feed));
+    const sx = (Math.abs(a.x - town.hx) + Math.abs(f.x - town.hx) < Math.abs(a.x + town.hx) + Math.abs(f.x + town.hx) ? 1 : -1) * town.hx;
+    return makePath(pts.concat([V(sx, MAINY, a.z), V(sx, MAINY, f.z)], ws.feed));
   }
   function send(path, color, o = {}) {
-    if (!path || packets.length > 90) { if (o.train) o.train.busy = false; return; }
-    packets.push({ path, color: new THREE.Color(color), t: 0, dur: clamp(path.total / (o.speed || 12), 0.5, 5), back: !!o.back, size: o.size || 0.17, onEnd: o.onEnd });
+    if (!path || packets.length > 90) return;
+    packets.push({ path, color: new THREE.Color(color), t: 0, dur: clamp(path.total / (o.speed || 12), 0.5, 7), back: !!o.back, size: o.size || 0.17, onEnd: o.onEnd });
   }
-  // a train takes it along the viaduct. When every engine is out, the load goes by pipe instead.
-  function runTrain(path, color, back, onEnd) {
-    const tr = trains.find((x) => !x.busy);
-    if (!tr) { send(path, color, { back, onEnd, speed: 11 }); return; }
-    tr.busy = true; tr.setColor(color);
-    packets.push({ path, color: new THREE.Color(color), t: 0, dur: clamp(path.total / 8, 1.6, 7), back: !!back, size: 0.17, train: tr, puff: 0, onEnd: () => { tr.busy = false; tr.root.visible = false; if (onEnd) onEnd(); } });
-  }
+  // how far round the loop train i is right now, and something to do once the trains have gone d further
+  const trainS = (i) => (railDist + (i * loop.total) / railN) % loop.total;
+  const later = (d, fn) => { if (tasks.length > 400) return; tasks.push({ at: railDist + d, fn }); tasks.sort((a, b) => a.at - b.at); };
+  // A call that leaves the machine: a canister down the pipe to the track, the next train to pass takes it round
+  // to its station, and brings the answer back to where it got on.
   function signal(kind, roomId) {
     const v = views.get(roomId); if (!v) return;
     const j = journey(v, kind), col = STATION_COLOR[kind]; if (!j) return;
-    send(j.pipe, col, { onEnd: () => runTrain(j.rail, col, false, () => { stations[kind].pulse(); runTrain(j.rail, col, true, () => send(j.pipe, col, { back: true, onEnd: () => { v.flash = 1; } })); }) });
+    send(j.pipe, col, { onEnd: () => {
+      if (!loop || !railN) return;
+      const L = loop.total, mod = (x) => ((x % L) + L) % L;
+      let best = 0, wait = Infinity;
+      for (let i = 0; i < railN; i++) { const d = mod(j.s - trainS(i)); if (d < wait) { wait = d; best = i; } }
+      const tr = trains[best];
+      later(wait, () => { tr.load = (tr.load || 0) + 1; tr.setColor(col); });
+      later(wait + mod(stationS[kind] - j.s), () => stations[kind].pulse());
+      later(wait + L, () => { tr.load = Math.max(0, (tr.load || 1) - 1); if (!tr.load) tr.setColor('#ffd98a'); send(j.pipe, col, { back: true, onEnd: () => { v.flash = 1; } }); });
+    } });
   }
   function toWorks(v) {
     const path = pathToWorks(v); if (!path) return;
     send(path, '#ffb347', { speed: 14, size: 0.15, onEnd: () => { path.at(1, tmpW); for (let i = 0; i < 7; i++) smoke.emit({ x: tmpW.x, y: tmpW.y, z: tmpW.z, vx: (Math.random() - 0.5) * 0.7, vy: 0.6 + Math.random() * 0.7, vz: (Math.random() - 0.5) * 0.7, life: 1.5, size: 0.14, grow: 0.7, a: 0.45, color: '#f3ede2', drag: 0.6 }); } });
   }
-  // which row each tower stands in: 0 is the front ring
+  // which towers are still at work (0) and which are finished (1): the finished ones stand on the streets behind
   function rowsFor(towers) {
     const live = new Set(), m = new Map();
     for (const r of data.rooms) if (!r.ended) { const c = data.layout.cells.get(r.id); if (c) live.add(c.tower); }
@@ -501,39 +612,38 @@ export function createCity(canvas, opts = {}) {
     for (const k of Object.keys(stations)) stations[k].setCount((data.counts && data.counts[k]) || 0);
   }
 
-  // ── the camera: it stands near the middle and turns ────────────────────────
-  // yaw: where it looks. back: how far behind the middle it stands. look: the height it looks at. eye: its own height.
-  const cam = { yaw: 0, back: 6, look: 5, eye: 5, rad: 0, manualUntil: 0, mode: 'director', shot: null, shotAt: -1e9, n: 0, recent: [], focus: null, first: true, pan: 0, goal: null };
+  // ── the camera: it looks down on the town from the front, and flies in to what is picked ──
+  // tx, ty, tz: the point it looks at. dist: how far back it stands. pitch: how steeply it looks down. yaw: turned left or right.
+  const cam = { tx: 0, ty: 3, tz: 0, dist: 60, pitch: 0.72, yaw: 0, manual: false, manualUntil: 0, mode: 'director', shot: null, shotAt: -1e9, n: 0, recent: [], focus: null, first: true, pan: 0, goal: null };
   const vfov = () => (camera.fov * Math.PI) / 360;
   const hfov = () => Math.atan(Math.tan(vfov()) * camera.aspect);
-  // stand so that a thing w wide and h tall on the ring fills the view
-  function frameGoal(ang, w, h, yMid, fill = 1, rad = R) {
-    const dist = Math.max((w / 2) / Math.tan(hfov()), (h / 2) / Math.tan(vfov())) * fill;
-    // for a rear row it walks up to the inside of the front ring and looks through, never into a tower
-    return { yaw: ang, rad, back: clamp(dist - rad, rad > R + 1 ? -(R - 3.5) : -R * 0.55, R * 0.8), look: yMid, eye: clamp(yMid * 0.75, 2.2, 14) };
+  // how far back to stand so that something w wide and h tall fills the view
+  const fitDist = (w, h) => Math.max((w / 2) / Math.tan(hfov()), (h / 2) / Math.tan(vfov()));
+  // the whole town, every street of it
+  function townGoal() {
+    const p = 0.72, w = town.hx * 2 + 5, d = town.zf - town.zb + 4;
+    const dist = Math.max(fitDist(w, 0) + (d / 2) * Math.cos(p), fitDist(0, d * Math.sin(p) + town.top * Math.cos(p)) * 1.06);
+    return { tx: 0, ty: town.top * 0.25, tz: town.cz, dist, pitch: p, yaw: 0 };
   }
-  function panGoal() {
-    const maxTop = Math.max(6, ...[...slots.values()].map((s) => s.top));
-    const visW = Math.min(R * 1.5, 22), g = frameGoal(0, visW, maxTop + 2, (maxTop + 2) * 0.46, 1.02);
-    { const d = R + g.back, half = d * Math.tan(vfov()); g.look = Math.min(g.look, half * 0.72); g.eye = clamp(g.look * 1.08, 2.4, 14); }
-    // rear rows: stand higher than the front roofs and tip the view down, so the rows behind show over them
-    { const front = [], rear = [];
-      for (const sl of slots.values()) ((sl.rad || R) > R + 1 ? rear : front).push(sl.top);
-      if (rear.length && front.length) {
-        front.sort((x, y) => x - y);
-        g.back = clamp(g.back + 4, -R * 0.55, R * 0.8);
-        const d = R + g.back, e = clamp(front[front.length >> 1] + 7, 9, 18);       // well above a typical front roof
-        const pitch = Math.max(0, Math.atan(e / d) - vfov() * 0.9);                 // the front feet sit at the bottom edge
-        g.eye = e; g.look = e - Math.tan(pitch) * d;
-      } }
-    if (full) g.yaw = cam.pan; else { const edge = Math.max(0, span / 2 - Math.atan((visW / 2) / (R + g.back)) * 0.8); g.yaw = Math.sin(cam.pan) * edge; }
-    return g;
+  // steep enough to see over whatever stands in front of the thing looked at
+  function clearPitch(x, yLow, z, halfW, dist, base) {
+    let p = base;
+    const reach = dist * Math.cos(base);
+    for (const sl of slots.values()) {
+      const dz = sl.z - z; if (dz < 2 || reach < dz - 3 || Math.abs(sl.x - x) > halfW + sl.w / 2 + 1) continue;
+      p = Math.max(p, Math.atan((sl.lift + sl.top - yLow) / Math.max(1, dz - 2)));
+    }
+    for (const m of marks) { const k = m.userData.mark, dz = k.z - z; if (dz < 2 || reach < dz - 3 || Math.abs(k.x - x) > halfW + 3.4) continue; p = Math.max(p, Math.atan((k.top - yLow) / Math.max(1, dz - 2)) * 0.8); }
+    const dv = town.zf - z; if (reach > dv - 2) p = Math.max(p, Math.atan((RAILY + 1.4 - yLow) / Math.max(1, dv - 2)));   // and over the viaduct
+    return Math.min(p, 1.05);
   }
-  function slotGoal(sl, fill = 1.12) { const lf = sl.lift || 0; return frameGoal(sl.ang, sl.w + 3.5, sl.top + lf + 1.5, lf + (sl.top + 1.5) * 0.47, fill, sl.rad || R); }
+  function slotGoal(sl, fill = 1.1) {
+    const h = sl.top + 2.5, dist = fitDist(sl.w + 3.5, h) * fill + DEPTH / 2;
+    return { tx: sl.x, ty: sl.lift + h * 0.45, tz: sl.z, dist, pitch: clearPitch(sl.x, sl.lift, sl.z, sl.w / 2, dist, 0.2), yaw: 0 };
+  }
   function roomGoal(v) {
-    const p = wp(v, 0, v.h * 0.5, 0), w = v.cell.hall ? 9 : 6.2, g = frameGoal(angOf(p), w, w * 0.62, p.y, 1.0, Math.hypot(p.x, p.z));
-    g.eye = p.y + 0.7;
-    return g;
+    const p = wp(v, 0, v.h * 0.5, 0), w = v.cell.hall ? 9 : 6.2, dist = fitDist(w, w * 0.62) + DEPTH / 2;
+    return { tx: p.x, ty: p.y, tz: p.z, dist, pitch: clearPitch(p.x, p.y - v.h / 2, p.z + 1, w / 2, dist, 0.1), yaw: 0 };
   }
   function pickHot() {
     let best = null, bs = 0;
@@ -562,16 +672,18 @@ export function createCity(canvas, opts = {}) {
       else cam.shot = { kind: 'pan', len: 16000 };
       cam.shotAt = time;
     }
-    const s = cam.shot, k = (time - cam.shotAt) / s.len, drift = (k - 0.5) * 0.1;
+    const s = cam.shot, k = (time - cam.shotAt) / s.len, drift = (k - 0.5) * 0.12;
     cam.focus = s.kind === 'room' ? s.id : null;
     let g = null;
     if (s.kind === 'room' && views.has(s.id)) g = roomGoal(views.get(s.id));
     else if (s.kind === 'tower' && slots.has(s.tower)) g = slotGoal(slots.get(s.tower));
-    else if (s.kind === 'works' && slots.has('works')) g = slotGoal(slots.get('works'), 0.9);
+    else if (s.kind === 'works' && slots.has('works')) g = slotGoal(slots.get('works'), 0.95);
     if (g) { g.yaw += drift; return g; }
-    cam.pan += dt * (full ? 0.07 : 0.16);
-    return panGoal();
+    cam.pan += dt * 0.16;
+    g = townGoal(); g.yaw = Math.sin(cam.pan * 0.5) * 0.3;
+    return g;
   }
+  const hand = () => { cam.manual = true; cam.manualUntil = now + 25000; };
 
   // ── a frame ────────────────────────────────────────────────────────────────
   const tmpV = V(0, 0, 0), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = V(1, 1, 1), tmpC = new THREE.Color(), tmpC2 = new THREE.Color();
@@ -601,13 +713,14 @@ export function createCity(canvas, opts = {}) {
       scene.environmentIntensity = lerp(0.55, 0.2, night);
       if (bloom) bloom.strength = lerp(0.4, 0.85, night);
       const ox = clamp(sky.orb ? sky.orb.x : 0.5, 0.05, 0.95), ang = ox * Math.PI, elev = Math.max(0.25, Math.sin(ang));
-      sun.position.set(-Math.cos(ang) * 50, 20 + elev * 40, 30); sun.target.position.set(0, 3, 0);
+      sun.position.set(-Math.cos(ang) * 50, 20 + elev * 40, 30 + town.cz); sun.target.position.set(0, 3, town.cz);
       world.traverse((o) => { if (o.isLight && o.userData.lamp) o.intensity = lerp(1.5, 9, night); });
     }
     if (scenery) scenery.update(dt, t, haze, nightK, motion);
 
     // rooms
     const lightsFor = [], busy = new Map(), tint = new Map();
+    const farView = cam.dist > 42;               // from far off, only the towers' own names show
     let working = 0;
     for (const r of data.rooms) {
       const v = views.get(r.id); if (!v) continue;
@@ -622,9 +735,10 @@ export function createCity(canvas, opts = {}) {
       const pulse = r.needsYou || r.state === 'error' ? 1.2 + Math.sin(t * 7) * 0.9 : isWork ? 1.5 + Math.sin(t * 3 + v.w) * 0.3 : lit ? 0.9 : 0.25;
       v.beaconMat.color.set(col).multiplyScalar(pulse);
       v.plate.userData.set(labelFor(r, data.hide, data.aliases), '#e9d6ae');
-      v.plate.visible = lit && !r.root;
+      v.plate.visible = lit && !r.root && !farView;
       const lineTxt = !lit ? '' : data.hide ? (STATE_LABEL[r.state] || r.state) : (r.needsYou ? 'NEEDS YOU' + (r.awaitMsg ? ' · ' + r.awaitMsg : '') : r.line || STATE_LABEL[r.state] || r.state);
       v.ticker.userData.set(/^\s*</.test(lineTxt) ? (STATE_LABEL[r.state] || r.state) : lineTxt, r.needsYou ? '#fbbf24' : r.state === 'error' ? '#f87171' : isWork ? '#ffcf7a' : '#b9a57c');
+      if (farView) v.ticker.visible = false;
       v.bang.visible = !!(r.needsYou || (r.state === 'error' && lit));
       if (v.bang.visible) { v.bang.userData.set('!', r.needsYou ? '#fbbf24' : '#f87171'); v.bang.position.y = v.h - 0.55 + Math.sin(t * 4) * 0.08; }
       if (v.fluid) { const pct = clamp((r.ctxPct || 0) / 100, 0.02, 1), fh = (v.h - 0.6) * pct; v.fluid.scale.y = damp(v.fluid.scale.y, fh, 3, dt); v.fluid.position.y = 0.3 + v.fluid.scale.y / 2; v.fluidMat.color.set(pct > 0.85 ? '#f87171' : pct > 0.65 ? '#fbbf24' : '#38bdf8').multiplyScalar(1.3); }
@@ -698,38 +812,51 @@ export function createCity(canvas, opts = {}) {
       const b = banners.get(tw.id); if (b) b.label.visible = time < b.until;
     }
 
-    // the camera
-    if (time >= cam.manualUntil) {
-      if (cam.mode === 'director') cam.goal = direct(time, dt);
-      else if (cam.focus && views.has(cam.focus)) cam.goal = roomGoal(views.get(cam.focus));
-      else if (cam.shot && cam.shot.kind === 'works' && slots.has('works') && time - cam.shotAt < cam.shot.len) cam.goal = slotGoal(slots.get('works'), 0.9);
-      else { cam.pan += dt * (motion ? (full ? 0.05 : 0.11) : 0); cam.goal = panGoal(); }
-      const rate = cam.first || !motion ? 99 : 1.6; cam.first = false;
-      cam.yaw += wrap(cam.goal.yaw - cam.yaw) * (1 - Math.exp(-rate * dt));
-      cam.back = damp(cam.back, cam.goal.back, rate, dt); cam.look = damp(cam.look, cam.goal.look, rate, dt); cam.eye = damp(cam.eye, cam.goal.eye, rate, dt); cam.rad = damp(cam.rad || R, cam.goal.rad || R, rate, dt);
+    // the camera. Moved by hand it stays where it was left (with the director on, for 25 seconds).
+    if (!(cam.manual && (cam.mode !== 'director' || time < cam.manualUntil))) {
+      cam.manual = false;
+      let g;
+      if (cam.mode === 'director') g = direct(time, dt);
+      else if (cam.focus && views.has(cam.focus)) g = roomGoal(views.get(cam.focus));
+      else if (cam.shot && cam.shot.kind === 'tower' && slots.has(cam.shot.tower)) g = slotGoal(slots.get(cam.shot.tower));
+      else if (cam.shot && cam.shot.kind === 'works' && slots.has('works')) g = slotGoal(slots.get('works'), 0.95);
+      else g = townGoal();
+      cam.goal = g;
+      if (cam.first || !motion) { cam.first = false; Object.assign(cam, g); }
+      else { const rate = 1.8; for (const k of ['tx', 'ty', 'tz', 'dist', 'pitch']) cam[k] = damp(cam[k], g[k], rate, dt); cam.yaw += wrap(g.yaw - cam.yaw) * (1 - Math.exp(-rate * dt)); }
     }
-    const dv = dirOf(cam.yaw);
-    camera.position.set(-dv.x * cam.back, cam.eye, -dv.z * cam.back);
-    const lr = Math.max(cam.rad || R, 6);
-    camera.lookAt(dv.x * lr, cam.look, dv.z * lr);
+    { const cp = Math.cos(cam.pitch);
+      camera.position.set(cam.tx + Math.sin(cam.yaw) * cp * cam.dist, Math.max(0.8, cam.ty + Math.sin(cam.pitch) * cam.dist), cam.tz + Math.cos(cam.yaw) * cp * cam.dist);
+      camera.lookAt(cam.tx, cam.ty, cam.tz); }
+    if (scene.fog) scene.fog.density = 0.0034 * Math.min(1, 55 / cam.dist);       // from far off the haze thins, or the whole town greys out
+    // the painted skyline stands well outside the furthest the camera can go
+    // (looking down from as far out as the camera goes, the ground it can see ends short of the skyline's foot)
+    if (scenery) { scenery.root.scale.setScalar(Math.max(1, (townGoal().dist * 2.5 + 30) / 95)); scenery.root.position.z = town.cz; }
+
+    // trains: round the loop one way and evenly spaced, so two never share a place
+    if (loop && railN) {
+      railDist += dt * TRAIN_SPEED;
+      while (tasks.length && tasks[0].at <= railDist) tasks.shift().fn();
+      for (let i = 0; i < trains.length; i++) {
+        const tr = trains[i];
+        if (tr.parked) { tr.spin(dt * 5); continue; }
+        tr.root.visible = i < railN; if (i >= railN) continue;
+        const k = trainS(i) / loop.total;
+        loop.at(k, tmpV); loop.at((k + 0.7 / loop.total) % 1, tmpW);
+        tr.root.position.copy(tmpV);
+        if (tmpW.distanceToSquared(tmpV) > 1e-7) tr.root.rotation.y = Math.atan2(-(tmpW.z - tmpV.z), tmpW.x - tmpV.x);
+        tr.spin(dt * 16);
+        tr.puff = (tr.puff || 0) - dt;
+        if (motion && tr.puff <= 0) { tr.puff = 0.12; tr.root.updateMatrixWorld(); tr.root.localToWorld(tmpW.copy(tr.vent)); smoke.emit({ x: tmpW.x, y: tmpW.y, z: tmpW.z, vx: (Math.random() - 0.5) * 0.3, vy: 0.9 + Math.random() * 0.4, vz: (Math.random() - 0.5) * 0.3, life: 2.6, size: 0.2, grow: 1.1, a: 0.5, color: '#efe9dd', drag: 0.5 }); }
+      }
+    }
 
     // packets
-    for (const tr of trains) if (tr.parked) tr.spin(dt * 5);
     let n = 0;
     for (let i = packets.length - 1; i >= 0; i--) {
       const p = packets[i];
       p.t += dt / p.dur;
       if (p.t >= 1) { packets.splice(i, 1); if (p.onEnd) p.onEnd(); continue; }
-      if (p.train) {
-        const e = p.t * p.t * (3 - 2 * p.t), tt = p.back ? 1 - e : e, tr = p.train;
-        p.path.at(tt, tmpV); p.path.at(clamp(tt + (p.back ? -0.004 : 0.004), 0, 1), tmpW);
-        tr.root.position.copy(tmpV); tr.root.visible = true;
-        if (tmpW.distanceToSquared(tmpV) > 1e-7) tr.root.rotation.y = Math.atan2(-(tmpW.z - tmpV.z), tmpW.x - tmpV.x);
-        tr.spin(dt * 16);
-        p.puff -= dt;
-        if (motion && p.puff <= 0) { p.puff = 0.08; tr.root.updateMatrixWorld(); tr.root.localToWorld(tmpW.copy(tr.vent)); smoke.emit({ x: tmpW.x, y: tmpW.y, z: tmpW.z, vx: (Math.random() - 0.5) * 0.3, vy: 0.9 + Math.random() * 0.4, vz: (Math.random() - 0.5) * 0.3, life: 2.6, size: 0.2, grow: 1.1, a: 0.5, color: '#efe9dd', drag: 0.5 }); }
-        continue;
-      }
       if (motion && Math.random() < dt * 9) { p.path.at(p.back ? 1 - p.t : p.t, tmpV); smoke.emit({ x: tmpV.x, y: tmpV.y, z: tmpV.z, vy: 0.3, life: 0.9, size: 0.07, grow: 0.35, a: 0.3, color: '#f3eee4' }); }
       for (let j = 0; j < 3 && n < PKT_MAX; j++) {
         const tt = p.t - j * (0.22 / p.path.total);
@@ -762,7 +889,10 @@ export function createCity(canvas, opts = {}) {
     const owner = (o) => { while (o && !o.userData.proc) o = o.parent; return o; };
     if (rb && (!h || rb.distance < h.distance)) { const o = owner(rb.object); if (o) return { proc: o.userData.proc }; }
     if (e && (!h || e.distance < h.distance)) { const o = owner(e.object); if (o) return { proc: o.userData.proc, cluster: o.userData.cluster }; }
-    if (h) return { room: h.object.userData.roomId };
+    if (h) { const v = views.get(h.object.userData.roomId); return { room: h.object.userData.roomId, tower: v ? v.cell.tower : null }; }
+    { const m = ray.intersectObjects(marks, false)[0]; if (m) return { panel: m.object.userData.panel }; }
+    if (slots.has('works') && works.hallHit && ray.intersectObject(works.hallHit, false).length) return { panel: 'procs' };
+    { const th = []; for (const sl of slots.values()) if (sl.hit) th.push(sl.hit); const t = ray.intersectObjects(th, false)[0]; if (t) return { tower: t.object.userData.towerId }; }
     for (const k of Object.keys(stations)) if (ray.intersectObject(stations[k].root, true).length) return { station: k };
     return null;
   }
@@ -771,21 +901,38 @@ export function createCity(canvas, opts = {}) {
     setArt, setData, signal, ship, frame, pick,
     get focusId() { return cam.focus; },
     setMode(m) { cam.mode = m; },
-    // by hand: drag turns the view and lifts or lowers where you stand (higher looks down over the front row), the wheel walks forward and back. It holds for 25 seconds.
-    drag(dx, dy) { cam.manualUntil = now + 25000; cam.focus = null; cam.yaw -= dx * 0.0032; cam.look = clamp(cam.look + dy * 0.02, -6, mainY + 8); cam.eye = clamp(cam.eye + dy * 0.03, 1.5, 26); },
-    zoom(delta) { cam.manualUntil = now + 25000; cam.back = clamp(cam.back + delta * 0.012, -(R - 3), R * 0.9); },
-    fit() { cam.manualUntil = 0; cam.focus = null; cam.shot = { kind: 'pan', len: 16000 }; cam.shotAt = now; },
-    focusRoom(id) { cam.focus = id; cam.manualUntil = 0; cam.shot = { kind: 'room', id, len: 30000 }; cam.shotAt = now; },
-    focusWorks() { cam.manualUntil = 0; cam.focus = null; cam.shot = { kind: 'works', len: 30000 }; cam.shotAt = now; },
+    // By hand: turn() swings and tilts the view (a plain drag), drag() slides the town under you (shift-drag or the right button), the wheel moves in and out toward
+    // the place under the pointer. It stays where you leave it (with the director on, for 25 seconds).
+    drag(dx, dy) {
+      hand(); cam.focus = null;
+      const k = cam.dist * 0.0017, c = Math.cos(cam.yaw), sn = Math.sin(cam.yaw), f = (dy * k) / Math.max(0.35, Math.sin(cam.pitch));
+      cam.tx = clamp(cam.tx - dx * k * c - f * sn, -town.hx - 12, town.hx + 12); cam.tz = clamp(cam.tz + dx * k * sn - f * c, town.zb - 12, town.zf + 12);
+    },
+    turn(dx, dy) { hand(); cam.yaw = clamp(cam.yaw - dx * 0.005, -1.3, 1.3); cam.pitch = clamp(cam.pitch + dy * 0.004, 0.05, 1.45); },
+    zoom(delta, x, y, W, H) {
+      hand();
+      const was = cam.dist; cam.dist = clamp(cam.dist * Math.exp(delta * 0.0011), 3.5, townGoal().dist * 1.12);
+      if (W && cam.dist < was) {              // moving in: toward the spot on the ground under the pointer
+        ndc.set((x / W) * 2 - 1, -(y / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+        const d = ray.ray.direction, o = ray.ray.origin;
+        if (d.y < -0.02) { const t = (cam.ty - o.y) / d.y, k = 1 - cam.dist / was; cam.tx = clamp(cam.tx + (o.x + d.x * t - cam.tx) * k, -town.hx - 12, town.hx + 12); cam.tz = clamp(cam.tz + (o.z + d.z * t - cam.tz) * k, town.zb - 12, town.zf + 12); }
+      }
+    },
+    // is the view far enough out that a click should fly to a tower first, and not into one room
+    get far() { return cam.dist > townGoal().dist * 0.6; },
+    fit() { cam.manual = false; cam.focus = null; cam.shot = { kind: 'pan', len: 16000 }; cam.shotAt = now; },
+    focusRoom(id) { cam.manual = false; cam.focus = id; cam.shot = { kind: 'room', id, len: 30000 }; cam.shotAt = now; },
+    focusTower(id) { cam.manual = false; cam.focus = null; cam.shot = { kind: 'tower', tower: id, len: 30000 }; cam.shotAt = now; },
+    focusWorks() { cam.manual = false; cam.focus = null; cam.shot = { kind: 'works', len: 30000 }; cam.shotAt = now; },
     snap() { cam.first = true; },
-    reset() { packets.length = 0; for (const tr of trains) { tr.busy = false; tr.root.visible = false; } smoke.clear(); sparks.clear(); for (const b of banners.values()) b.until = 0; known = null; cam.first = true; cam.shot = null; cam.shotAt = -1e9; last = 0; },
+    reset() { packets.length = 0; tasks.length = 0; for (const tr of trains) { tr.load = 0; tr.setColor('#ffd98a'); } smoke.clear(); sparks.clear(); for (const b of banners.values()) b.until = 0; known = null; cam.first = true; cam.shot = null; cam.shotAt = -1e9; last = 0; },
     dispose() { renderer.dispose(); pmrem.dispose(); if (composer) composer.dispose(); },
     // for tests: what the engine holds right now
-    debug() { return { rooms: [...views.values()].map((v) => ({ id: v.id, lit: +v.lit.toFixed(2), state: v.state, away: v.away })), packets: packets.length, travellers: travellers.length, smoke: smoke.count, sparks: sparks.count, engines: works.engines.length, robots: plaza.robots.length, slots: slots.size, rows: [...slots.values()].map((x) => Math.round((x.rad - R) / BACK)).join(''), trains: trains.filter((x) => x.busy).length, R: +R.toFixed(1), full, cam: { yaw: +cam.yaw.toFixed(2), back: +cam.back.toFixed(1) } }; },
+    debug() { return { rooms: [...views.values()].map((v) => ({ id: v.id, lit: +v.lit.toFixed(2), state: v.state, away: v.away })), packets: packets.length, travellers: travellers.length, smoke: smoke.count, sparks: sparks.count, engines: works.engines.length, robots: plaza.robots.length, slots: slots.size, rows: [...slots.values()].map((x) => x.row).join(''), trains: railN, loaded: trains.filter((x) => x.load).length, tasks: tasks.length, town: { hx: +town.hx.toFixed(1), zb: +town.zb.toFixed(1), rows: town.rows }, loop: loop ? +loop.total.toFixed(0) : 0, cam: { yaw: +cam.yaw.toFixed(2), dist: +cam.dist.toFixed(1), pitch: +cam.pitch.toFixed(2), manual: cam.manual } }; },
     // for checks: stand a train side-on in front of the camera (its wheels turning), or take it away again
     parkTrain(on = true) {
-      const tr = trains[trains.length - 1]; tr.busy = on; tr.root.visible = on; tr.parked = on;
-      if (on) { const d = dirOf(cam.yaw), s = V(-d.z, 0, d.x); tr.root.position.copy(d.multiplyScalar(R - 7.5)).setY(0.02); tr.root.rotation.y = Math.atan2(-s.z, s.x); }
+      const tr = trains[trains.length - 1]; tr.root.visible = on; tr.parked = on;
+      if (on) { tr.root.position.set(cam.tx, 0.02, cam.tz + 3); tr.root.rotation.y = 0; }
     },
     toWorksById(id) { const v = views.get(id); if (v) toWorks(v); },
     // for tests and the sample day: send a goose up to a room, or down from it

@@ -52,8 +52,34 @@ export function makeWorks() {
   const yard = new THREE.Group(); root.add(yard);
   let key = '', engines = [], width = 8, facade = null;
   const STACKS = [[0.49, 0.89], [0.585, 0.99], [0.703, 0.93]];   // chimney tops on the painting (x from left, y from ground)
-  const FW = 7.8;
+  const FW = 7.8, HALL_H = 0.5;                 // how wide the painted front is, and how far up it the walls of the hall go
   let fh = 5;
+  // The hall behind the painted front, so the Works has a body when seen from above or from the side.
+  const hall = new THREE.Group(); root.add(hall);
+  let hallHit = null;                         // the whole building answers a click: it opens Processes
+  const ridge = new THREE.CylinderGeometry(0.5, 0.5, 1, 3).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2);   // a ridge roof: 1 long, 0.75 tall, 0.866 deep
+  const winMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffc66b').multiplyScalar(1.4), toneMapped: false });
+  function buildHall() {
+    hall.traverse((m) => { if (m.isMesh && m.geometry !== GEO.box && m.geometry !== GEO.cyl && m.geometry !== ridge) m.geometry.dispose(); }); hall.clear();
+    const W = FW * 0.9, H = fh * HALL_H, D = 4.4, z0 = -1.58, zc = z0 - D / 2, n = 3, rd = D / n;
+    hall.add(box(MAT.stone, W + 1.2, 0.12, D + 0.9, 0, 0.06, zc));
+    hall.add(box(MAT.brick, W, H, D, 0, 0.12 + H / 2, zc));
+    hall.add(box(MAT.tin, W + 0.24, 0.14, D + 0.24, 0, 0.12 + H, zc));
+    for (let i = 0; i < n; i++) hall.add(mesh(ridge, MAT.rust, W + 0.3, 1.0 / 0.75, rd / 0.866, 0, 0.19 + H + 1 / 3, z0 - rd * (i + 0.5)));
+    // lit windows down both sides and along the back
+    for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) hall.add(box(winMat, 0.06, 0.6, 0.5, sx * (W / 2 + 0.02), 0.9 + j * Math.max(0.9, H - 1.7), z0 - 0.6 - i * ((D - 1.2) / 3)));
+    for (let i = 0; i < 7; i++) hall.add(box(winMat, 0.5, 0.6, 0.06, -W / 2 + 0.6 + i * ((W - 1.2) / 6), 0.12 + H * 0.55, z0 - D - 0.02));
+    // the three chimneys of the painting, standing for real behind it
+    for (const [fx, fy] of STACKS) { const top = fh * fy - 0.05, x = (fx - 0.5) * FW; hall.add(mesh(GEO.cyl, MAT.brick, 0.46, top, 0.46, x, top / 2, z0 - 0.4), mesh(GEO.cyl, MAT.iron, 0.56, 0.16, 0.56, x, top - 0.12, z0 - 0.4)); }
+    // a copper tank on the roof, on iron legs, with its pipe down the side wall
+    const tx = -W * 0.28, tz = zc - 0.7, ty = 0.12 + H + 1.0;
+    hall.add(mesh(GEO.cyl, MAT.copper, 1.3, 1.3, 1.3, tx, ty + 1.25, tz), mesh(GEO.cyl, MAT.brass, 1.36, 0.08, 1.36, tx, ty + 0.75, tz), mesh(GEO.cyl, MAT.brass, 1.36, 0.08, 1.36, tx, ty + 1.75, tz));
+    for (const [dx, dz] of [[-0.45, -0.45], [0.45, -0.45], [-0.45, 0.45], [0.45, 0.45]]) hall.add(box(MAT.iron, 0.09, 1.3, 0.09, tx + dx, ty, tz + dz));
+    hall.add(mesh(GEO.cyl, MAT.copper, 0.14, H + 0.9, 0.14, -W / 2 - 0.14, (H + 0.9) / 2, zc - 0.7));
+    shadows(hall);
+    hallHit = box(new THREE.MeshBasicMaterial({ visible: false }), W + 0.4, H + 1.6, D + 1.4, 0, (H + 1.6) / 2, zc + 0.5); hall.add(hallHit);
+  }
+  buildHall();
 
   function setArt(art) {
     if (facade || !art || !art.tex) return;
@@ -65,6 +91,7 @@ export function makeWorks() {
     facade = mesh(GEO.plane, m, FW, fh, 1, 0, fh / 2, -1.5);
     facade.receiveShadow = true;
     root.add(facade);
+    buildHall();
   }
 
   function rebuild(clusters, hide) {
@@ -107,6 +134,7 @@ export function makeWorks() {
     root,
     get width() { return width; },
     get engines() { return engines; },
+    get hallHit() { return hallHit; },
     reskin() { key = ''; },
     setArt,
     // where shell-command pulses arrive (root-local)

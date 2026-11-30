@@ -87,9 +87,9 @@ describe('the tower day log on a real bridge', () => {
     assert.ok(d.days.some((x) => x.day === d.day && x.rooms >= 2 && x.sessions >= 1));
   });
 
-  test('what comes back is safe to post: no command, path or URL from the log lines', async () => {
+  test('what comes back is safe to post: no argument, path or URL from the log lines (a bare command word such as "git push" is kept as the call name)', async () => {
     const text = (await call(port, 'GET', '/api/tower')).text;
-    assert.ok(!/SECRET|example\.com|git push|src\//.test(text), text.slice(0, 400));
+    assert.ok(!/SECRET|example\.com|origin|https?:|src\//.test(text), text.slice(0, 400));
   });
 
   test('a removed sub-agent gets an end time; the session stays', async () => {

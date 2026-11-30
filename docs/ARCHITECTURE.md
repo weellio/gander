@@ -105,10 +105,10 @@ install.js, uninstall.js   # merge/remove the hooks in settings.json (+ the comp
                            # Re-running install is safe: it recognises its own hooks whatever the drive-letter case.
 bridge/daylog.js           # the Tower's day log: a room per agent per day, state changes only; fromReplay() rebuilds a session from its transcript
 web/src/lib/tower-model.js # Tower logic with no drawing: layout (a tower per project), a room's state at a moment, the time-lapse time warp, sky, director scoring
-web/src/lib/city/city.js   # the Tower in 3D (three.js): towers on a ring facing inward, a camera that pivots from the middle, rooms, rear rows on terraces for towers that are finished, a railway viaduct whose trains carry outside calls, geese that ride the elevator and slide down the pole
+web/src/lib/city/city.js   # the Tower in 3D (three.js): a town on a grid seen from above. Towers in streets (live ones in front, finished ones behind), filler houses round the town, a one-way railway loop with evenly spaced trains, a steam main behind every street, and a camera that shows the whole town and flies to a clicked tower or room
 web/src/lib/city/goose.js  # a goose built from shapes and moved by joint targets, so every pose flows into the next
 web/src/lib/city/works.js  # the Works (one running engine per background process) and the three sky stations (web, tools, network)
-web/src/lib/city/scenery.js# skyline layers that drift at different speeds, mist, far airships, steam carts on the ring road, stray robots (orphaned processes)
+web/src/lib/city/scenery.js# skyline layers that drift at different speeds, mist, far airships, steam carts in the square, stray robots (orphaned processes)
 web/src/lib/city/kit.js    # shared 3D kit: materials, surfaces drawn in code, text plates, particles, pipe paths
 web/src/lib/city/art.js    # loads the painted sheets; draws the flat text over an exported frame
 web/src/lib/city/models.js # loads the three 3D models (train, cart, robot) from /art/tower_*.glb; a missing one falls back to the part built in code
