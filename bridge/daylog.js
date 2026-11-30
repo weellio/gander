@@ -32,10 +32,20 @@ function signalKind(line) {
   const s = String(line || '');
   if (/^(WebFetch|WebSearch)\b/i.test(s)) return 'w';
   if (/^mcp__/i.test(s)) return 'm';
-  if (/^Bash\s+(curl|wget|gh\s|git\s+(push|pull|fetch|clone)|npm\s+(i|install|ci|publish)\b|pip\s+install|npx\s)/i.test(s)) return 'n';
+  if (/^(Bash|PowerShell)\s/i.test(s) && /(?:^|[\s;&|(])(curl|wget|gh|git\s+(push|pull|fetch|clone)|npm\s+(i|install|ci|publish)|pip3?\s+install|npx)\s/i.test(s.replace(/^\S+/, '') + ' ')) return 'n';
   return '';
 }
-function isShip(line) { return /^Bash\s+git\s+push\b/i.test(String(line || '')); }
+function isShip(line) { return /^(Bash|PowerShell)\s(?:[\s\S]*[\s;&|(])?git\s+push\b/i.test(String(line || '')); }
+
+// The same two questions asked of a whole tool call. The log line is cut to about 40
+// characters, so `cd repo && git push` would be missed there; the hook event still has
+// the full command. Only the answer is kept ({ k, ship }), never the command.
+function signalOf(tool, input) {
+  const cmd = input && typeof input.command === 'string' ? input.command : '';
+  const line = String(tool || '') + (cmd ? ' ' + cmd.slice(0, 4000) : '');
+  const k = signalKind(line), ship = isShip(line);
+  return k || ship ? { k: k || 'n', ship } : null;
+}
 
 // The bridge files every tool under coding, reading or testing. The Tower tells two
 // more apart, from the tool named at the start of the log line: a shell command is
@@ -86,7 +96,7 @@ function createLog(file, opts = {}) {
     return d;
   }
 
-  function note(a, now, line) {
+  function note(a, now, line, sig) {
     if (!a || !a.id || a.remote) return null;
     now = now || Date.now();
     const d = dayOf(dayKey(now), true);
@@ -112,9 +122,9 @@ function createLog(file, opts = {}) {
     }
     if (line) {
       r.tools = (r.tools || 0) + 1;
-      const k = signalKind(line);
+      const k = (sig && sig.k) || signalKind(line);
       if (k && r.g.length < MAX_SIGNALS) r.g.push([t, k]);
-      if (isShip(line)) event('ship', now, r.id);
+      if ((sig && sig.ship) || isShip(line)) event('ship', now, r.id);
     }
     r.lastAt = now;
     delete r.endAt;
@@ -240,4 +250,4 @@ function fromReplay(rp, key) {
   return rooms;
 }
 
-module.exports = { createLog, fromReplay, dayKey, signalKind, isShip, refineState, MAX_STEPS };
+module.exports = { createLog, fromReplay, dayKey, signalKind, signalOf, isShip, refineState, MAX_STEPS };

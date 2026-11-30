@@ -26,6 +26,13 @@ STYLE = (
     "no vanishing point. No people, no animals, no text, no letters, no numbers, no watermark."
 )
 
+MODEL_STYLE = (
+    " Style: a hand-painted collectible miniature, the same world as a ramshackle steampunk shanty "
+    "diorama: weathered teal and rust-orange painted wood, riveted copper and brass, rich detail, "
+    "crisp edges. Soft even studio light from all sides, no cast shadow, no ground, no background "
+    "objects, no smoke, no steam, no people, no text, no letters, no numbers, no watermark."
+)
+
 ROOM_RULES = (
     "Each room is seen straight from the front with the front wall removed, the back wall parallel "
     "to the picture. Every room has a wooden plank floor as a flat horizontal strip across the "
@@ -97,6 +104,165 @@ PROMPTS = {
         "flag, asleep sitting down wearing a nightcap. Style: hand-painted miniature figurine look that "
         "matches a ramshackle steampunk diorama, crisp clean edges, soft even lighting. No text, no "
         "letters, no numbers, no ground, no shadows on the background."
+    ),
+    "works": (
+        "A single sprite on a fully transparent background, real alpha PNG, landscape 3:2. One wide, low "
+        "steampunk engine works and machine shop building, seen flat from the front, filling almost the "
+        "full image width, with a perfectly flat straight bottom edge that sits on the ground. Two "
+        "storeys of riveted iron plate, weathered teal and rust-orange painted wood and corrugated tin. "
+        "Along the ground floor: a wide open roller door in the middle showing a dark machine hall with "
+        "big brass flywheels, belts and a row of humming engine cabinets with small glowing lamps, and "
+        "tall arched factory windows glowing warm amber on both sides. On the upper floor a row of "
+        "small square windows. On the roof: a saw-tooth factory roof line, three tall brick and iron "
+        "smokestacks of different heights with open tops and no smoke, a round riveted boiler tank, "
+        "brass pipes and a big gear wheel. A blank brass plate above the door. Nothing else in the "
+        "picture, no ground, no sky, no smoke, no steam."
+    ) + STYLE,
+    # ── reference pictures for the 3D models (one object each, turned into a mesh afterwards) ──
+    "train": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. One small narrow-gauge steampunk steam locomotive "
+        "toy with a short flatbed tender coupled directly behind it as one piece: round riveted copper "
+        "boiler with brass bands, a tall flared smokestack, a brass dome, a small rust-orange and teal "
+        "painted wooden cab, a round brass headlamp, a cowcatcher, six spoked brass wheels with "
+        "connecting rods, and on the tender two wooden crates and a brass canister strapped down. The "
+        "whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "robot": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. One small wind-up tin robot standing upright: a "
+        "boxy riveted copper body with a round pressure gauge on its chest, a square rust-orange head "
+        "with two round amber glass eyes and a short brass antenna, a big brass wind-up key on its "
+        "back, short jointed arms hanging at its sides, two short sturdy legs with flat feet standing "
+        "apart. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "cart": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. One small steam-powered delivery wagon with no "
+        "driver and no horse: a weathered teal painted wooden wagon bed on four large spoked brass "
+        "wheels, a small upright copper boiler with a short smokestack at the back, brass pipes, a "
+        "brass lantern at the front, and wooden crates and sacks stacked on the bed. The whole object "
+        "is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "goose": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One white goose character standing upright in a calm neutral pose, like a collectible "
+        "figurine: a plump white feathered body, both wings folded flat and tight against its "
+        "sides, a long white neck held straight up, its head level and facing forward with an "
+        "orange beak and small dark eyes, small brass aviator goggles pushed up on its forehead. "
+        "Its two orange legs are long, straight and clearly visible below the body, standing "
+        "apart, with flat webbed feet. It wears nothing else and holds nothing. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "wheel": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One single spoked wagon wheel standing upright on its rim: twelve wooden spokes, a "
+        "riveted brass tyre and a round brass hub with a centre cap. Nothing else: no axle, no "
+        "vehicle. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "train_body": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One small narrow-gauge steampunk steam locomotive toy with a short flatbed tender joined "
+        "behind it as one piece, with all of its wheels taken off: there are no wheels, no axles "
+        "and no connecting rods anywhere, only the flat underside of its iron frame. It has a "
+        "round riveted copper boiler with brass bands, a tall flared smokestack, a brass dome, a "
+        "small rust-orange and teal painted wooden cab, a round brass headlamp and a cowcatcher, "
+        "and on the tender two wooden crates and a brass canister strapped down. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "cart_body": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One small steam-powered delivery wagon with all of its wheels taken off: there are no "
+        "wheels and no axles anywhere, only the flat underside of its frame. A weathered teal "
+        "painted wooden wagon bed with brass corner straps, a small upright copper boiler with a "
+        "short smokestack at the back, brass pipes, a brass lantern at the front, a small wooden "
+        "driver bench, and wooden crates and sacks stacked on the bed. No driver, no horse. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "console": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One small steampunk clerk's writing console: a sturdy little wooden desk on four legs "
+        "with a brass mechanical typewriter on top, round ivory keys, rows of small brass number "
+        "wheels, and behind the keys an upright brass frame holding a blank dark slate panel. A "
+        "brass oil lamp is fixed to one corner. No chair. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "bench": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One small steampunk laboratory bench: a sturdy little wooden table on four legs, and on "
+        "top of it three round glass flasks of glowing green liquid held in a brass rack, a small "
+        "brass burner, a coiled copper tube and a glass funnel. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "lever": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One big floor-mounted railway signal lever: a heavy riveted iron base plate with a "
+        "notched brass quadrant, and one tall straight brass lever standing upright out of it "
+        "with a round red knob on top and a small grip latch. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "horn": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One brass speaking trumpet on a stand: a large flared brass gramophone-style horn "
+        "pointing sideways and slightly up, fixed on top of a tall thin copper pole with a round "
+        "weighted iron foot, with a small leather bellows under the horn. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "lamp": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One old street gas lamp post: a tall thin fluted cast iron post on a square riveted "
+        "base, a short ladder bar near the top, and a glass lantern with a brass cap and a warm "
+        "lit flame inside. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "engine": (
+        "A single object centred on a plain pure white background, square 1:1, seen in a three-quarter "
+        "view from the front left and slightly above. "
+        "One small stationary steam engine on a riveted iron bed plate: a horizontal copper "
+        "boiler cylinder with brass bands, a short smokestack, a brass pressure gauge, a piston "
+        "housing, and pipes with a red valve wheel. It has no flywheel and no gear wheels. The whole object is fully in frame with a margin around it." + MODEL_STYLE
+    ),
+    "metals": (
+        "A texture swatch sheet, landscape 3:2. Exactly six square material textures in a grid of three "
+        "columns and two rows. Every swatch is exactly the same size and fills its cell completely, edge "
+        "to edge, with only a thin black line between cells. Each swatch is a flat surface seen "
+        "straight on, evenly lit, with no objects and no perspective. Top row, left to right: warm "
+        "hammered brass plate with small rivets; aged copper plate with patches of green verdigris; "
+        "dark cast iron with a fine pitted grain and no rust. Bottom row, left to right: worn brown "
+        "leather with stitching along one edge; old cream canvas cloth; white feathers lying flat and "
+        "overlapping like the side of a goose. Hand-painted miniature diorama look, crisp edges, rich "
+        "detail. No text, no letters, no numbers, no watermark."
+    ),
+    # ── painted surfaces for the parts built in code ──
+    "ground": (
+        "A seamless tileable texture, square 1:1, seen exactly from straight above, filling the whole "
+        "image edge to edge: old worn cobblestones of uneven sizes set close together in rough rows, "
+        "warm grey and brown stones with darker mortar and a little moss and soot between them. Hand-"
+        "painted miniature diorama look, crisp edges, rich detail, flat soft even light, no shadows "
+        "from objects, no perspective, no horizon, no objects, no puddles, no text, no watermark."
+    ),
+    "materials": (
+        "A texture swatch sheet, landscape 3:2. Exactly six square material textures in a grid of three "
+        "columns and two rows. Every swatch is exactly the same size and fills its cell completely, edge "
+        "to edge, with only a thin black line between cells. Each swatch is a flat surface seen "
+        "straight on, evenly lit, with no objects and no perspective. Top row, left to right: "
+        "weathered dark brown timber planks running left to right with iron nails; riveted dark iron "
+        "plate with rows of rivets and a little rust; old red-brown brick wall. Bottom row, left to "
+        "right: rough grey stone block wall with soot; rust-orange corrugated tin sheet with vertical "
+        "ridges; peeling teal painted wooden boards running top to bottom. Hand-painted miniature "
+        "diorama look, crisp edges, rich detail. No text, no letters, no numbers, no watermark."
+    ),
+    "skyline": (
+        "A wide sprite on a fully transparent background, real alpha PNG, landscape 3:2. One continuous "
+        "row of distant steampunk shanty buildings that runs across the full image width with no gaps: "
+        "stacked ramshackle houses on stilts, towers, water tanks, chimneys, cranes, gantries and iron "
+        "bridges between them, seen flat from the front. The row has a perfectly flat straight bottom "
+        "edge at the bottom of the image and its rooftops reach between half and three quarters of the "
+        "image height with an uneven outline. Everything above the rooftops is fully transparent. "
+        "Painted as a hazy middle-distance layer: muted desaturated blue-grey and dusty teal, low "
+        "contrast, soft detail, a few small dim warm windows. Hand-painted miniature diorama look. No "
+        "ground, no sky, no clouds, no smoke, no people, no text, no letters, no watermark."
     ),
     "backdrop": (
         "A wide background painting, landscape 3:2: a hazy distant skyline of tall ramshackle "

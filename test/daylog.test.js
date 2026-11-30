@@ -179,3 +179,26 @@ test('backfill(): fills a missing session, never replaces a live room, and puts 
   assert.ok(d.rooms.some((r) => r.id === 'agent:real'));
   assert.ok(!live.needs(DAY, 'sess:abc123'));
 });
+
+test('signalOf(): an outside call is judged from the whole command, and only the answer is kept', () => {
+  assert.deepEqual(daylog.signalOf('Bash', { command: 'cd "D:/some/long/path/to/a/project" && curl -s http://localhost:3131/' }), { k: 'n', ship: false });
+  assert.deepEqual(daylog.signalOf('Bash', { command: 'cd /repo && git add -A && git commit -m x && git push origin main' }), { k: 'n', ship: true });
+  assert.deepEqual(daylog.signalOf('PowerShell', { command: 'cd D:\\repo; npm install' }), { k: 'n', ship: false });
+  assert.deepEqual(daylog.signalOf('WebFetch', { url: 'https://example.com' }), { k: 'w', ship: false });
+  assert.deepEqual(daylog.signalOf('mcp__github__list_issues', {}), { k: 'm', ship: false });
+  assert.equal(daylog.signalOf('Bash', { command: 'cd /repo && git status' }), null);
+  assert.equal(daylog.signalOf('Read', { file_path: 'curl.md' }), null);
+});
+
+test('note(): a signal from the bridge is logged even when the short log line hides it', () => {
+  const log = daylog.createLog('');
+  const a = { id: 'sess:9', root: true, name: 'p', project: 'p', sessionId: '9', state: 'coding' };
+  log.note(a, T0);
+  log.note(a, T0 + 2000, 'Bash cd "D:/some/long/path/to/a/proj', { k: 'n', ship: true });
+  log.note(a, T0 + 4000, 'Bash cd "D:/some/long/path/to/a/proj');
+  const d = log.get(DAY);
+  const r = d.rooms.find((x) => x.id === 'sess:9');
+  assert.deepEqual(r.g, [[2, 'n']]);
+  assert.equal(d.events.filter((e) => e[1] === 'ship').length, 1);
+  assert.equal(JSON.stringify(d).includes('long/path'), false, 'the command itself is never stored');
+});

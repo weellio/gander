@@ -18,9 +18,10 @@ const out = path.join(repo, 'docs', 'demo');
 process.env.VITE_DEMO = '1';
 await build({ configFile: path.join(web, 'vite.demo.config.js'), root: web, logLevel: 'info' });
 
-const SHEETS = ['people_sprite_1.png', 'office_sprite_dark.png', 'general_sprite_1.png', 'general_sprite_2.png', 'tower_rooms.webp', 'tower_sprites.webp', 'tower_backdrop.webp'];
+const SHEETS = ['people_sprite_1.png', 'office_sprite_dark.png', 'general_sprite_1.png', 'general_sprite_2.png', 'tower_rooms.webp', 'tower_sprites.webp', 'tower_backdrop.webp', 'tower_ground.webp', 'tower_mats.webp', 'tower_metals.webp', 'tower_skyline.webp',
+  ...fs.readdirSync(path.join(repo, 'assets')).filter((f) => /^tower_\w+\.glb$/.test(f))];
 fs.mkdirSync(path.join(out, 'art'), { recursive: true });
-for (const f of SHEETS) fs.copyFileSync(path.join(repo, 'assets', f), path.join(out, 'art', f));
+for (const f of SHEETS) if (fs.existsSync(path.join(repo, 'assets', f))) fs.copyFileSync(path.join(repo, 'assets', f), path.join(out, 'art', f));
 // the canned API answers (web/demo/*.json, from gen-demo-data.mjs) → docs/demo/demo/
 const data = path.join(web, 'demo');
 fs.mkdirSync(path.join(out, 'demo'), { recursive: true });

@@ -1,0 +1,92 @@
+[
+  {
+    "id": "cc-talk-01",
+    "idea": "Keep CLAUDE.md short: it is re-sent at the start of every session, so anything stale or long costs context for nothing.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "adopted",
+    "applied_where": "CLAUDE.md: removed the original design-spec sections (file tree, tech stack, parsing strategy, WebSocket samples, old commands, layout presets, avatar tiers) that no longer matched the shipped code; added a short facts section."
+  },
+  {
+    "id": "cc-talk-02",
+    "idea": "Give the agent a way to check its own work (tests, screenshots) so it iterates two or three times before reporting.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "already have",
+    "applied_where": "browser-verify skill; node --test suite; Playwright checks on every UI change."
+  },
+  {
+    "id": "cc-talk-03",
+    "idea": "Weekly 'what did I ship' readout from the git log.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "already have",
+    "applied_where": "Ship digest (7/14/30 days, copy as markdown); Tower SHIPPED banner."
+  },
+  {
+    "id": "cc-talk-04",
+    "idea": "Run many sessions in parallel with git worktrees for isolation.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "already have",
+    "applied_where": "bridge/git.js, bridge/queue.js and the guard handle worktrees; watching parallel sessions is what Gander is for."
+  },
+  {
+    "id": "cc-talk-05",
+    "idea": "Use `claude -p` as a Unix utility: pipe text in, get JSON out, for CI and incident response.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "already have",
+    "applied_where": "bridge/dispatch.js, routines.js, runbook.js and guard.js all run headless sessions."
+  },
+  {
+    "id": "cc-talk-06",
+    "idea": "Speak prompts instead of typing them.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "already have",
+    "applied_where": "Voice control in the dashboard."
+  },
+  {
+    "id": "cc-talk-07",
+    "idea": "First-day path for a new user: start with questions about the codebase before any editing. Gander's tour could open with one 'ask your project a question' dispatch so a new user sees a goose work within a minute.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "adopted",
+    "applied_where": "web/src/lib/Tour.svelte (ask step) and the tour steps in web/src/App.svelte."
+  },
+  {
+    "id": "cc-talk-08",
+    "idea": "A slash command run by a GitHub Action labels new issues so a person does not have to.",
+    "source_title": "Mastering Claude Code in 30 minutes (Code with Claude, May 2025)",
+    "source_url": "local file NHhKXa4ZHqh3nQt1.mp4",
+    "date_added": "2026-11-29",
+    "status": "later",
+    "applied_where": "Worth it once the public repo gets issue traffic; needs an API key in repo secrets, which costs money."
+  },
+  {
+    "id": "karpathy-01",
+    "idea": "Data engine: watch the system, collect the cases it gets wrong, feed them back in.",
+    "source_title": "Andrej Karpathy: hackathon keynote on Software 3.0 plus Stanford transformers lecture (2023)",
+    "source_url": "local file fnkTsHq0YPH1maE5.mp4",
+    "date_added": "2026-11-29",
+    "status": "already have",
+    "applied_where": "Lessons panel: mistakes from sessions become tagged lines in CLAUDE.md."
+  },
+  {
+    "id": "karpathy-02",
+    "idea": "An LLM as the whole back end (state JSON in, new state JSON out).",
+    "source_title": "Andrej Karpathy: hackathon keynote on Software 3.0 plus Stanford transformers lecture (2023)",
+    "source_url": "local file fnkTsHq0YPH1maE5.mp4",
+    "date_added": "2026-11-29",
+    "status": "rejected",
+    "applied_where": "The bridge must be instant, free and exact. A model in that path would be slow, cost money and make mistakes."
+  }
+]

@@ -185,7 +185,7 @@ function fromAgent(a, r, now) {
   return {
     id: String(a.id), parentId: a.parentId ? String(a.parentId) : (r && r.parentId), root: !!a.root || !!(r && r.root),
     name: a.name || (r && r.name) || '', role: a.role || (a.sub && a.sub.agentType) || (r && r.role) || '', project: a.project || (r && r.project) || '',
-    sessionId: a.sessionId || (r && r.sessionId), bornAt, s: (r && r.s) || [], g: (r && r.g) || [], tools: (r && r.tools) || 0,
+    sessionId: a.sessionId || (r && r.sessionId), bornAt, sig: a.sig || null, s: (r && r.s) || [], g: (r && r.g) || [], tools: (r && r.tools) || 0,
     state: refineState(a.state || 'idle', a.logLines && a.logLines[0]), since: a.updatedAt || now, ended: !!a.closed, live: true, age: now - bornAt,
     line: (a.logLines && a.logLines[0]) || '', ctxPct: a.ctxPct, stalled: !!a.stalled, retiring: !!a.retiring,
     needsYou: a.state === 'awaiting' || !!a.perm, awaitMsg: a.awaitMsg || (a.perm && a.perm.tool) || '', title: a.title || '', machine: a.machine || '',
@@ -275,14 +275,29 @@ export const SIGNALS = {
   m: { label: 'Tools', color: '#c084fc' },
   n: { label: 'Network', color: '#fbbf24' },
 };
+// Who called outside, for one kind ('w' web, 'm' tools, 'n' network): a total, the last
+// moment, and one row per room, busiest first. The log holds no addresses, only that a call happened.
+export function signalSummary(rooms, kind) {
+  const by = [];
+  let total = 0, last = 0;
+  for (const r of rooms || []) {
+    let n = 0, at = 0;
+    for (const g of r.g || []) if (g[1] === kind) { n++; at = Math.max(at, r.bornAt + g[0] * 1000); }
+    if (!n) continue;
+    total += n; last = Math.max(last, at);
+    by.push({ id: r.id, count: n, last: at });
+  }
+  by.sort((a, b) => b.count - a.count || b.last - a.last);
+  return { kind, total, last, by };
+}
 export function signalKind(line) {
   const s = String(line || '');
   if (/^(WebFetch|WebSearch)\b/i.test(s)) return 'w';
   if (/^mcp__/i.test(s)) return 'm';
-  if (/^Bash\s+(curl|wget|gh\s|git\s+(push|pull|fetch|clone)|npm\s+(i|install|ci|publish)\b|pip\s+install|npx\s)/i.test(s)) return 'n';
+  if (/^(Bash|PowerShell)\s/i.test(s) && /(?:^|[\s;&|(])(curl|wget|gh|git\s+(push|pull|fetch|clone)|npm\s+(i|install|ci|publish)|pip3?\s+install|npx)\s/i.test(s.replace(/^\S+/, '') + ' ')) return 'n';
   return '';
 }
-export function isShip(line) { return /^Bash\s+git\s+push\b/i.test(String(line || '')); }
+export function isShip(line) { return /^(Bash|PowerShell)\s(?:[\s\S]*[\s;&|(])?git\s+push\b/i.test(String(line || '')); }
 
 // The bridge files every tool under coding, reading or testing. The Tower tells two
 // more apart, from the tool named at the start of the log line: a shell command is

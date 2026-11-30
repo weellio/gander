@@ -29,6 +29,7 @@ export const towerSignals = persisted('aoc-tower-signals', true);   // light str
 export const towerMotion = persisted('aoc-tower-motion', true);     // its own switch: this PC's reduce-motion setting does not decide it
 export const towerHide = persisted('aoc-tower-hide', false);        // Project A / Workshop instead of real names
 export const towerSky = persisted('aoc-tower-sky', 'auto');         // auto (your clock) | dawn | day | dusk | night
+export const towerProcs = persisted('aoc-tower-procs', true);       // the server room strip under the skyline
 export const towerShow = persisted('aoc-tower-show', 'today');      // today (every tower since midnight) | live
 // 🎙 voice control (VoiceControl.svelte): always-listening ear, wake word, confirmations, spoken answers
 export const voiceOn = persisted('aoc-voice', false);

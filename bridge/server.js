@@ -902,7 +902,9 @@ function upsert(ev) {
   existing.retiring = false; existing.retireAt = 0;   // any event = activity → cancel clock-out
   existing.updatedAt = Date.now();
   agents.set(id, existing);
-  try { dayLog.note(existing, existing.updatedAt, ev.log); } catch (_) {}
+  // an outside call, judged from the full command: the Tower's strands and SHIPPED banner read this
+  if (ev.sig && ev.sig.k) existing.sig = { k: ev.sig.k, ship: !!ev.sig.ship, at: existing.updatedAt };
+  try { dayLog.note(existing, existing.updatedAt, ev.log, ev.sig); } catch (_) {}
   if (ev.state !== undefined || ev.log) {
     pushFeed({ ts: Date.now(), agentId: id, agent: existing.name || id, project: existing.project || '', sessionId: existing.sessionId || '', state: existing.state, log: ev.log ? String(ev.log) : '', error: existing.state === 'error' });
   }
@@ -2584,7 +2586,7 @@ function mapHookToEvents(p) {
       // sub-agents carry their latest narration live (emit.js tails the sub-agent transcript)
       if (sub) out.push({ ...base, agentId: id, parentId: rootId, name: p.agent_type || ('sub-' + String(p.agent_id).slice(0, 6)), lastMessage: p._lastMessage, ...projects.agentMeta(p.cwd, p.agent_type), ...subInfo(p) });
       else out.push({ ...base, agentId: id, root: true, name: project });
-      out.push({ ...base, agentId: id, state: toolState(p.tool_name, p.tool_input), log: (p.tool_name || 'tool') + toolDetail(p) });
+      out.push({ ...base, agentId: id, state: toolState(p.tool_name, p.tool_input), log: (p.tool_name || 'tool') + toolDetail(p), sig: daylog.signalOf(p.tool_name, p.tool_input) });
       return out;
     }
     case 'PostToolUseFailure': {
@@ -2715,7 +2717,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png', '.gif': 'image/gif', '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.json': 'application/json',
+  '.json': 'application/json', '.glb': 'model/gltf-binary',
 };
 
 // Repo art assets (sprite sheets for the floor's sprite mode) — read-only,
@@ -2725,7 +2727,7 @@ const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 function serveAsset(req, res) {
   const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/art\//, '');
   const ext = path.extname(rel).toLowerCase();
-  if (!/^[\w.-]+$/.test(rel) || !['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) { res.writeHead(404); res.end(); return; }
+  if (!/^[\w.-]+$/.test(rel) || !['.png', '.jpg', '.jpeg', '.webp', '.gif', '.glb'].includes(ext)) { res.writeHead(404); res.end(); return; }
   const fp = path.join(ASSETS_DIR, rel);
   fs.readFile(fp, (err, buf) => {
     if (err) { res.writeHead(404); res.end(); return; }

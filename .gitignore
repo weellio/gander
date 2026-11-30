@@ -38,3 +38,6 @@ scripts/art/chatgpt_art.cjs
 scripts/art/make_driver.py
 # cloudflared the bridge downloads for the Claude connector
 bridge/bin/
+
+# Python bytecode
+__pycache__/

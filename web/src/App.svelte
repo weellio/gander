@@ -263,6 +263,8 @@
   });
   const tourSteps = [
     { title: '👋 Welcome to Gander', body: "Live mission control for your Claude Code agents. Quick hands-on tour — you'll click a couple of things. (Skip anytime.)" },
+    { free: true, title: '🪿 Ask a project a question', body: 'The fastest way to see Gander work. Pick a project and press Ask it. A session starts, reads the project and answers. It changes no files. It uses a little of your Claude plan.',
+      ask: { prompt: 'Read this project and answer in five short lines: what it does, how to run it, and its three most important files. Do not change any file.' } },
     { sel: '[data-tour="newtask"]', title: '＋ New task', body: 'Kick off a goal from here: type what you want, pick a project, and it launches a fresh Claude session working on it.' },
     { sel: '[data-tour="layout"]', title: 'Three views', body: 'Office floor (agents walk around, gather at the cooler), Tower (each session is a tower that grows a room per agent; record the day as a time-lapse) or Mosaic (a tile per agent). Switch anytime.' },
     { sel: '[data-tour="manage"]', title: 'Open the control center', body: 'Go ahead — click ⚙ Manage to open it.', click: true },
@@ -450,7 +452,7 @@
 <CommandPalette bind:open={paletteOpen} items={paletteItems} />
 
 {#if towerKiosk}
-<div class="towerfull"><Tower agents={shown} kiosk overlay={towerOverlay} /></div>
+<div class="towerfull"><Tower agents={shown} {procs} kiosk overlay={towerOverlay} /></div>
 {:else}
 <div class="dashboard">
   {#if budget?.overDaily && !budgetDismissed}
@@ -679,7 +681,7 @@
 
   <TeamsStrip {teams} />
   {#if $layout === 'tower'}
-    <div class="office-wrap"><Tower agents={shown} /></div>
+    <div class="office-wrap"><Tower agents={shown} {procs} /></div>
   {:else if shown.length === 0 && !procs.length}
     <div class="empty">No agents reporting yet. Run <code>/hooks</code> in a Claude Code session (or start a new one) to begin.</div>
   {:else if $layout === 'office'}

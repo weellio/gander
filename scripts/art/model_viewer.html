@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- A look at one 3D model from six sides, for checking a model after shrink_model.py or split_model.py.
+     Serve the repo root (python -m http.server 5598) and open
+     /scripts/art/model_viewer.html?m=assets/tower_robot.glb            (add &spin=legL:x:0.6 to turn a named part)
+     Red is +X, green +Y, blue +Z. window.__info lists every named part and its box. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Model viewer</title>
+<style>html, body { margin: 0; background: #2a2d33; } canvas { display: block; }</style>
+<script type="importmap">{ "imports": { "three": "/web/node_modules/three/build/three.module.js", "three/examples/jsm/": "/web/node_modules/three/examples/jsm/" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('c');
+const W = 1500, H = 1000;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setScissorTest(true); renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(3, 5, 4); scene.add(sun);
+
+new GLTFLoader().load('/' + q.get('m'), (g) => {
+  const model = g.scene; scene.add(model);
+  model.updateMatrixWorld(true);
+  for (const s of (q.get('spin') || '').split(',').filter(Boolean)) {
+    const [name, axis, ang] = s.split(':'); const o = model.getObjectByName(name);
+    if (o && axis === 'hide') o.visible = false; else if (o) o.rotation[axis] += +ang;
+  }
+  model.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(model), size = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
+  const r = Math.max(size.x, size.y, size.z) * 0.6;
+  const axes = new THREE.AxesHelper(r * 1.2); axes.position.set(bb.min.x, bb.min.y, bb.min.z); scene.add(axes);
+  const info = { size: size.toArray().map((v) => +v.toFixed(3)), min: bb.min.toArray().map((v) => +v.toFixed(3)), parts: [] };
+  model.traverse((o) => { if (o.isMesh || o.children.length) { const b = new THREE.Box3().setFromObject(o); info.parts.push({ name: o.name, mesh: !!o.isMesh, tris: o.isMesh ? (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 : 0, min: b.min.toArray().map((v) => +v.toFixed(3)), max: b.max.toArray().map((v) => +v.toFixed(3)), pos: o.position.toArray().map((v) => +v.toFixed(3)) }); } });
+  window.__info = info;
+  // a grid of tenths on the faces of the model's box: every line is 10% of that side, the yellow one is the middle
+  if (q.get('grid') !== '0') {
+    const pts = { thin: [], mid: [] };
+    const P = (fx, fy, fz) => [bb.min.x + size.x * fx, bb.min.y + size.y * fy, bb.min.z + size.z * fz];
+    for (let i = 0; i <= 10; i++) {
+      const f = i / 10, to = i === 5 ? pts.mid : pts.thin;
+      for (const e of [0, 1]) {
+        to.push(...P(f, 0, e), ...P(f, 1, e), ...P(0, f, e), ...P(1, f, e));      // the two z faces
+        to.push(...P(e, f, 0), ...P(e, f, 1), ...P(e, 0, f), ...P(e, 1, f));      // the two x faces
+        to.push(...P(f, e, 0), ...P(f, e, 1), ...P(0, e, f), ...P(1, e, f));      // top and bottom
+      }
+    }
+    for (const [k, col, op] of [['thin', 0x9fd3ff, 0.35], ['mid', 0xffe14d, 0.9]]) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts[k], 3));
+      scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthTest: false })));
+    }
+  }
+  const cam = new THREE.OrthographicCamera(-r, r, r, -r, 0.01, r * 20);
+  const views = [[0, 0, 1, 'front (+Z)'], [1, 0, 0, 'right (+X)'], [0, 0, -1, 'back'], [-1, 0, 0, 'left'], [0, 1, 0.001, 'top'], [1, 0.7, 1, 'three-quarter']];
+  views.forEach(([x, y, z], i) => {
+    const vw = W / 3, vh = H / 2, vx = (i % 3) * vw, vy = H - vh - Math.floor(i / 3) * vh;
+    renderer.setViewport(vx, vy, vw, vh); renderer.setScissor(vx, vy, vw, vh);
+    renderer.setClearColor(i % 2 ? 0x30343b : 0x2a2d33); renderer.clear();
+    cam.position.copy(c).add(new THREE.Vector3(x, y, z).normalize().multiplyScalar(r * 6)); cam.up.set(0, 1, 0); cam.lookAt(c);
+    renderer.render(scene, cam);
+  });
+  window.__ready = true;
+}, undefined, (e) => { window.__error = String(e); window.__ready = true; });
+</script>
+</body>
+</html>

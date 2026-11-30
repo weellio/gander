@@ -105,7 +105,16 @@ install.js, uninstall.js   # merge/remove the hooks in settings.json (+ the comp
                            # Re-running install is safe: it recognises its own hooks whatever the drive-letter case.
 bridge/daylog.js           # the Tower's day log: a room per agent per day, state changes only; fromReplay() rebuilds a session from its transcript
 web/src/lib/tower-model.js # Tower logic with no drawing: layout (a tower per project), a room's state at a moment, the time-lapse time warp, sky, director scoring
-web/src/lib/tower-render.js# draws the Tower on a canvas: the same code paints the live view, the poster and every time-lapse frame
+web/src/lib/city/city.js   # the Tower in 3D (three.js): towers on a ring facing inward, a camera that pivots from the middle, rooms, rear rows on terraces for towers that are finished, a railway viaduct whose trains carry outside calls, geese that ride the elevator and slide down the pole
+web/src/lib/city/goose.js  # a goose built from shapes and moved by joint targets, so every pose flows into the next
+web/src/lib/city/works.js  # the Works (one running engine per background process) and the three sky stations (web, tools, network)
+web/src/lib/city/scenery.js# skyline layers that drift at different speeds, mist, far airships, steam carts on the ring road, stray robots (orphaned processes)
+web/src/lib/city/kit.js    # shared 3D kit: materials, surfaces drawn in code, text plates, particles, pipe paths
+web/src/lib/city/art.js    # loads the painted sheets; draws the flat text over an exported frame
+web/src/lib/city/models.js # loads the three 3D models (train, cart, robot) from /art/tower_*.glb; a missing one falls back to the part built in code
+scripts/art/shrink_model.py # run inside Blender with no window: cuts a generated model's triangles and textures down for the web
+scripts/art/split_model.py  # run inside Blender with no window: cuts a generated model into named moving parts (scripts/art/parts/*.json say where) and shrinks it for the web
+scripts/art/model_viewer.html # a six-sided look at one model with a tenths grid, for measuring where to cut
 web/src/lib/Tower.svelte   # the view: toolbar, camera, time-lapse recorder (MediaRecorder on a canvas), poster, fishbowl, overlay link
 web/src/lib/tower-atlas.js # generated: where each room, goose and roof sits in assets/tower_*.webp
 scripts/art/               # gen_tower_art.py (the art prompts) + slice_tower_art.py (cuts the sheets into the atlases)

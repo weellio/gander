@@ -1,16 +1,23 @@
 <script>
-  // 🏙 The Tower: every session is a ramshackle tower, every agent a lit room with
-  // a goose in it. A director cuts between the skyline and whoever is busy, light
-  // strands come down from the sky when an agent calls outside, and the whole day
-  // can be exported as a short time-lapse or a poster.
+  // 🏙 The Tower, in 3D: a machine city. Every project is a tower of open rooms,
+  // every agent a goose at work in one, every background process a running engine
+  // in the Works, every call that leaves the machine a canister in a copper
+  // pipe. Nothing here needs a click to be seen. The day can be exported as a
+  // short time-lapse or a poster.
   import { onMount } from 'svelte';
   import { STATE_COLORS, STATE_LABEL } from './states.js';
-  import { towerDirector, towerSignals, towerMotion, towerHide, towerSky, towerShow } from './stores.js';
-  import { layoutTowers, liveRooms, snapshotAt, makeWarp, dayStats, sampleDay, skyAt, SKY_PRESETS, aliasMap, labelFor, signalKind, isShip, fmtDur } from './tower-model.js';
-  import { createTowerRenderer, createDirector, loadTowerArt, boundsOf, fitCam, focusCam, roomAt } from './tower-render.js';
+  import { towerDirector, towerSignals, towerMotion, towerHide, towerSky, towerShow, towerProcs } from './stores.js';
+  import { layoutTowers, liveRooms, snapshotAt, makeWarp, dayStats, sampleDay, skyAt, SKY_PRESETS, aliasMap, labelFor, signalKind, signalSummary, SIGNALS, isShip, fmtDur } from './tower-model.js';
+  import { loadCityArt, drawOverlay } from './city/art.js';
+  import ProcsStrip from './ProcsStrip.svelte';
+  import { buildClusters } from './procgroups.js';
   import AgentModal from './AgentModal.svelte';
 
-  let { agents = [], kiosk = false, overlay = false } = $props();
+  let { agents = [], kiosk = false, overlay = false, procs = [] } = $props();
+  // the Works: one running engine per background process, beside the towers
+  let worksOn = $derived($towerProcs && procs.length > 0);
+  let worksOpen = $state(false);
+  $effect(() => { if (!worksOn) worksOpen = false; });
 
   let wrap = $state(), canvas = $state();
   let day = $state({ day: '', rooms: [], events: [] });
@@ -20,23 +27,26 @@
   let fishbowl = $state(false);
   let chromeHidden = $state(false);
   let counts = $state({ towers: 0, rooms: 0, working: 0 });
+  // the 'no towers yet' card: closed stays closed for the rest of the day
+  const dayKey = new Date().toDateString();
+  let emptyOff = $state((() => { try { return localStorage.getItem('aoc-tower-empty-off') === dayKey; } catch (_) { return false; } })());
+  function closeEmpty() { emptyOff = true; try { localStorage.setItem('aoc-tower-empty-off', dayKey); } catch (_) {} }
+  let cap = $state(null);            // what the camera is on, in words
+  let pointing = $state(false);
+  let ready = $state(false);
+  let failed = $state('');
 
-  const renderer = createTowerRenderer();
-  const director = createDirector();
-  let cam = { x: 0, y: -260, z: 0.6 }, camInit = false;
-  let manual = null, manualUntil = 0;      // a camera the person set by hand, and until when it holds
-  let rooms = [], layout = layoutTowers([]), layoutKey = '', aliases = new Map(), visible = new Set();
-  let roomsAt = 0, focusId = null, hoverId = null;
+  let city = null, createCity = null, art = null;
+  let rooms = [], layout = layoutTowers([]), layoutKey = '', aliases = new Map();
+  let roomsAt = 0, capAt = 0;
   const lastLine = new Map();
+  const lastSig = new Map();
   let raf = 0, lastDraw = 0, W = 0, H = 0;
-
-  function say(t) { msg = t; setTimeout(() => { if (msg === t) msg = ''; }, 3200); }
 
   async function loadDay(backfill) {
     try {
-      const r = await fetch('/api/tower' + (backfill ? '?backfill=1' : ''), { cache: 'no-store' });
-      const j = await r.json();
-      if (j && j.ok) { day = { day: j.day, rooms: j.rooms || [], events: j.events || [] }; days = j.days || []; }
+      const j = await (await fetch('/api/tower' + (backfill ? '?backfill=1' : ''), { cache: 'no-store' })).json();
+      if (j && j.ok) { day = { day: j.day, rooms: j.rooms || [], events: j.events || [] }; days = j.days || []; roomsAt = 0; }
     } catch (_) { /* keep the last picture */ }
   }
 
@@ -46,19 +56,19 @@
       // only towers with someone still on the floor
       const liveRoots = new Set();
       const byId = new Map(list.map((r) => [r.id, r]));
-      for (const r of list) {
-        if (!r.live || r.ended) continue;
-        let p = r, g = 0;
-        while (p.parentId && byId.has(p.parentId) && !p.root && g++ < 32) p = byId.get(p.parentId);
-        liveRoots.add(p.id);
-      }
-      list = list.filter((r) => { let p = r, g = 0; while (p.parentId && byId.has(p.parentId) && !p.root && g++ < 32) p = byId.get(p.parentId); return liveRoots.has(p.id); });
+      const top = (r) => { let p = r, g = 0; while (p.parentId && byId.has(p.parentId) && !p.root && g++ < 32) p = byId.get(p.parentId); return p; };
+      for (const r of list) if (r.live && !r.ended) liveRoots.add(top(r).id);
+      list = list.filter((r) => liveRoots.has(top(r).id));
     }
     rooms = list;
     const key = list.map((r) => r.id + (r.parentId || '')).join('|');
-    if (key !== layoutKey) { layoutKey = key; layout = layoutTowers(list); aliases = aliasMap(list); visible = new Set(list.map((r) => r.id)); }
+    if (key !== layoutKey) { layoutKey = key; layout = layoutTowers(list); aliases = aliasMap(list); }
     counts = { towers: layout.towers.length, rooms: list.length, working: list.filter((r) => r.live && !r.ended && r.state !== 'idle' && r.state !== 'done').length };
     roomsAt = now;
+    if (city) city.setData({
+      rooms, layout, aliases, clusters: worksOn ? buildClusters(procs) : [], sky: skyAt(hourNow(now)), hide: $towerHide, motion: $towerMotion, clock: now,
+      counts: { w: signalSummary(rooms, 'w').total, m: signalSummary(rooms, 'm').total, n: signalSummary(rooms, 'n').total },
+    });
   }
 
   function hourNow(at) {
@@ -66,106 +76,116 @@
     const d = new Date(at); return d.getHours() + d.getMinutes() / 60;
   }
 
-  function captionFor(r) {
-    const big = kiosk || fishbowl || overlay;
-    if (!r) {
-      if (!counts.rooms || !big) return null;   // the header already counts the floor; a screen with no header gets it here
-      return { scale: 0.8, tag: 'LIVE', title: counts.towers === 1 ? '1 tower on the skyline' : `${counts.towers} towers on the skyline`, sub: `${counts.working} working · ${counts.rooms} rooms today`, color: '#10B981' };
-    }
-    const cell = layout.cells.get(r.id), root = rooms.find((x) => x.id === (cell && cell.tower));
-    const proj = root ? labelFor(root, $towerHide, aliases) : '';
-    const name = labelFor(r, $towerHide, aliases);
+  function captionOf(r, list, lay, al, hide) {
+    if (!r) return null;
+    const cell = lay.cells.get(r.id), root = list.find((x) => x.id === (cell && cell.tower));
+    const proj = root ? labelFor(root, hide, al) : '';
+    const name = labelFor(r, hide, al);
     const title = r.id === (root && root.id) ? proj : `${proj} · ${name}`;
     const what = r.needsYou ? (r.awaitMsg ? 'Needs you: ' + r.awaitMsg : 'Needs you') : (STATE_LABEL[r.state] || r.state);
-    const detail = !$towerHide && r.line && !r.needsYou ? ' · ' + String(r.line).slice(0, 70) : '';
-    return { scale: big ? 0.8 : 0.56, tag: 'LIVE', title, sub: what + detail, color: STATE_COLORS[r.state] || '#888' };
+    const detail = !hide && r.line && !r.needsYou ? ' · ' + String(r.line).slice(0, 70) : '';
+    return { title, sub: what + detail, color: r.needsYou ? '#F59E0B' : STATE_COLORS[r.state] || '#888' };
   }
 
   function tick(ts) {
     raf = requestAnimationFrame(tick);
-    if (!canvas || document.hidden) return;
+    if (!canvas || !city || document.hidden || exBusy) return;
     if (!$towerMotion && ts - lastDraw < 500) return;     // motion off: a calm two frames a second
-    const dt = Math.min(100, ts - lastDraw); lastDraw = ts;
+    lastDraw = ts;
     const now = Date.now();
     if (now - roomsAt > 700) refreshRooms(now);
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const cw = wrap.clientWidth, ch = wrap.clientHeight;
-    if (cw !== W || ch !== H || canvas.width !== Math.round(cw * dpr)) { W = cw; H = ch; canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr); }
-    if (!W || !H) return;
+    if (!cw || !ch) return;
+    W = cw; H = ch;
 
-    // outside calls and pushes, from each agent's newest log line
+    // calls that left the machine, and pushes
     for (const r of rooms) {
-      if (!r.live || !r.line) continue;
-      const prev = lastLine.get(r.id);
-      if (prev !== undefined && prev !== r.line) {
-        const k = signalKind(r.line);
-        if (k && $towerSignals) renderer.signal(k, r.id, ts);
+      if (!r.live) continue;
+      const sigAt = r.sig && r.sig.at, seenSig = lastSig.get(r.id);
+      if (sigAt) lastSig.set(r.id, sigAt);
+      if (sigAt && seenSig !== undefined && seenSig !== sigAt) {
+        if ($towerSignals) city.signal(r.sig.k, r.id);
         const cell = layout.cells.get(r.id);
-        if (isShip(r.line) && cell) renderer.ship(cell.tower, ts);
+        if (r.sig.ship && cell) city.ship(cell.tower);
       }
-      lastLine.set(r.id, r.line);
+      // a bridge that does not say (older, or the demo): read it from the log line
+      const prev = lastLine.get(r.id);
+      if (!r.sig && r.line && prev !== undefined && prev !== r.line) {
+        const k = signalKind(r.line);
+        if (k && $towerSignals) city.signal(k, r.id);
+        const cell = layout.cells.get(r.id);
+        if (isShip(r.line) && cell) city.ship(cell.tower);
+      }
+      lastLine.set(r.id, r.line || '');
     }
 
-    // camera: the person's own view holds for a while, then the director takes over again
-    let target, shotRoom = null;
-    focusId = null;
-    const directing = ($towerDirector || kiosk || fishbowl) && ts > manualUntil;
-    if (directing && rooms.length) {
-      const s = director.step(rooms, layout, visible, W, H, now, ts);
-      target = s.cam; focusId = s.focusId; shotRoom = s.room;
-    } else if (manual && ts <= manualUntil) target = manual;
-    else if (manual && !$towerDirector) target = manual;
-    else target = fitCam(boundsOf(layout, visible), W, H, { t: kiosk ? 40 : 70 });
-    if (!camInit) { cam = { ...target }; camInit = true; }
-    const k = $towerMotion ? 1 - Math.exp(-dt / 260) : 1;
-    cam.x += (target.x - cam.x) * k; cam.y += (target.y - cam.y) * k; cam.z += (target.z - cam.z) * k;
-
-    const hovered = hoverId && rooms.find((r) => r.id === hoverId);
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderer.frame(ctx, W, H, {
-      rooms, layout, sky: skyAt(hourNow(now)), hide: $towerHide, aliases, motion: $towerMotion, signals: $towerSignals,
-      overlay, focusId: focusId || hoverId, caption: captionFor(hovered || shotRoom), watermark: kiosk || fishbowl || overlay,
-    }, cam, ts);
+    city.setMode($towerDirector || kiosk || fishbowl ? 'director' : 'fit');
+    try { city.frame(ts, W, H); } catch (e) { failed = 'The 3D view stopped: ' + (e && e.message || e); cancelAnimationFrame(raf); return; }
+    if (ts - capAt > 250) {
+      capAt = ts;
+      const fid = city.focusId, r = fid && rooms.find((x) => x.id === fid);
+      cap = r ? captionOf(r, rooms, layout, aliases, $towerHide) : null;
+    }
   }
 
-  // ── hand camera ────────────────────────────────────────────────────────────
-  let drag = null;
-  function hold(ms = 25000) { manualUntil = performance.now() + ms; }
-  function onWheel(e) {
-    e.preventDefault();
-    const rect = canvas.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    const base = manual && performance.now() <= manualUntil ? manual : cam;
-    const z = Math.max(0.08, Math.min(3, base.z * Math.exp(-e.deltaY * 0.0014)));
-    const wx = (mx - W / 2) / base.z + base.x, wy = (my - H / 2) / base.z + base.y;
-    manual = { x: wx - (mx - W / 2) / z, y: wy - (my - H / 2) / z, z };
-    hold();
-  }
-  function onDown(e) { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false }; canvas.setPointerCapture(e.pointerId); }
+  // ── pointer: drag and wheel move the camera (it comes back after 25 s); a click opens what is under it ──
+  let down = null, hoverAt = 0;
+  function at(e) { const rect = canvas.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; }
+  function onDown(e) { down = { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, moved: false }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} }
+  function onWheel(e) { if (!city) return; e.preventDefault(); city.zoom(e.deltaY); }
   function onMove(e) {
-    const rect = canvas.getBoundingClientRect();
-    if (drag) {
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
-      if (drag.moved) { manual = { x: drag.cx - dx / cam.z, y: drag.cy - dy / cam.z, z: cam.z }; cam.x = manual.x; cam.y = manual.y; hold(); }
-    } else hoverId = roomAt(layout, cam, W, H, e.clientX - rect.left, e.clientY - rect.top, visible);
     if (fishbowl || kiosk) { chromeHidden = false; clearTimeout(hideTimer); hideTimer = setTimeout(() => (chromeHidden = true), 2600); }
+    if (city && down) {
+      if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 5) down.moved = true;
+      if (down.moved) { city.drag(e.clientX - down.px, e.clientY - down.py); pointing = false; }
+      down.px = e.clientX; down.py = e.clientY;
+      return;
+    }
+    if (!city || e.timeStamp - hoverAt < 90) return;
+    hoverAt = e.timeStamp;
+    const [x, y] = at(e);
+    pointing = !!city.pick(x, y, W, H);
   }
   let hideTimer = 0;
   function onUp(e) {
-    const d = drag; drag = null;
-    if (d && !d.moved) {
-      const rect = canvas.getBoundingClientRect();
-      const id = roomAt(layout, cam, W, H, e.clientX - rect.left, e.clientY - rect.top, visible);
-      const r = id && rooms.find((x) => x.id === id);
-      if (r) {
-        const cell = layout.cells.get(id);
-        manual = focusCam(cell, W, H); hold(30000);
-        if (r.live && !overlay) selectedId = id;
-      }
+    const d = down; down = null;
+    if (!d || !city || d.moved) return;
+    const [x, y] = at(e), hit = city.pick(x, y, W, H);
+    sigSel = null;
+    if (!hit) return;
+    if (hit.station) openSignal(hit.station, x, y);
+    else if (hit.proc) { if (!overlay) worksOpen = true; city.focusWorks(); }
+    else if (hit.room) {
+      const r = rooms.find((q) => q.id === hit.room);
+      city.focusRoom(hit.room);
+      if (r && r.live && !overlay) selectedId = hit.room;
     }
   }
-  function fitAll() { manual = null; manualUntil = 0; }
+  function fitAll() { if (city) city.fit(); }
+
+  // the sky stations (Web, Tools, Network): click one for who called out today
+  let sigSel = $state(null);
+  const SIG_WHAT = { w: 'Web searches and page fetches.', m: 'Calls to connected tools, such as an MCP server.', n: 'Shell commands that reach the network: git push, gh, npm install, curl.' };
+  function rootOf(r) { const byId = new Map(rooms.map((x) => [x.id, x])); let p = r, g = 0; while (p && p.parentId && byId.has(p.parentId) && !p.root && g++ < 32) p = byId.get(p.parentId); return p; }
+  function openSignal(kind, x, y) {
+    const sum = signalSummary(rooms, kind);
+    const rows = sum.by.slice(0, 8).map((b) => {
+      const r = rooms.find((q) => q.id === b.id), root = r && rootOf(r);
+      const name = r ? labelFor(r, $towerHide, aliases) : '', proj = root && root !== r ? labelFor(root, $towerHide, aliases) : '';
+      return { ...b, name, proj, live: !!(r && r.live && !r.ended) };
+    });
+    sigSel = { kind, sum, rows, more: Math.max(0, sum.by.length - rows.length), left: Math.min(Math.max(12, x - 150), Math.max(12, W - 312)), top: Math.min(y + 24, Math.max(60, H - 300)) };
+  }
+  function goRoom(id) {
+    const r = rooms.find((q) => q.id === id);
+    if (city) city.focusRoom(id);
+    sigSel = null;
+    if (r && r.live) selectedId = id;
+  }
+  const clockOf = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+
+  let msgTimer = 0;
+  function say(t) { msg = t; clearTimeout(msgTimer); msgTimer = setTimeout(() => (msg = ''), 6000); }
 
   // ── fishbowl + stream overlay ──────────────────────────────────────────────
   async function toggleFishbowl() {
@@ -211,19 +231,29 @@
   function hours(ms) { const m = Math.round(ms / 60000); return m < 90 ? m + ' min' : (m / 60).toFixed(m < 600 ? 1 : 0) + ' h'; }
   function niceDay(key) { const d = new Date(key + 'T12:00:00'); return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }); }
 
+  // a second city on its own canvas, for pictures and video at an exact size
+  function stageCity(w, h) {
+    const gl = document.createElement('canvas'); gl.width = w; gl.height = h;
+    const c = createCity(gl, {});
+    c.setArt(art || {});
+    return { gl, c };
+  }
+
   async function poster() {
-    await loadTowerArt();
+    if (!createCity) return;
     const now = Date.now(), w = 1920, h = 1080;
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    const r = createTowerRenderer(), list = liveRooms(day, agents, now);
+    const list = liveRooms(day, agents, now);
     if (!list.length) { say('Nothing on the skyline yet. Start a session, or try the time-lapse with the sample day.'); return; }
-    const lay = layoutTowers(list), vis = new Set(list.map((x) => x.id)), st = dayStats({ rooms: list, events: day.events });
-    const scene = { rooms: list, layout: lay, sky: skyAt(hourNow(now)), hide: exHide, aliases: aliasMap(list), motion: false, signals: false, watermark: true,
-      caption: { title: niceDay(day.day || new Date().toISOString().slice(0, 10)), sub: `${st.sessions} sessions · ${st.agents} sub-agents · ${st.tools.toLocaleString()} tool calls · ${fmtDur(st.activeMs)} of agent work`, color: '#F59E0B' } };
-    const cm = fitCam(boundsOf(lay, vis), w, h, { t: 70, b: 190, maxZ: 1.6 });
-    const ctx = c.getContext('2d');
-    r.frame(ctx, w, h, scene, cm, 1000); r.frame(ctx, w, h, scene, cm, 2000);
-    c.toBlob((b) => { if (b) { download(`gander-tower-${day.day || 'today'}.png`, b); say('Poster saved to your downloads.'); } }, 'image/png');
+    const lay = layoutTowers(list), st = dayStats({ rooms: list, events: day.events });
+    const { gl, c } = stageCity(w, h);
+    c.setMode('fit');
+    c.setData({ rooms: list, layout: lay, aliases: aliasMap(list), clusters: worksOn ? buildClusters(procs) : [], sky: skyAt(hourNow(now)), hide: exHide, motion: true, clock: now, counts: {} });
+    for (let i = 0; i < 26; i++) c.frame(1000 + i * 100, w, h, 1);    // let the smoke rise and the geese reach their work
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(gl, 0, 0, w, h);
+    drawOverlay(ctx, w, h, { logo: art && art.logo, caption: { title: niceDay(day.day || new Date().toISOString().slice(0, 10)), sub: `${st.sessions} sessions · ${st.agents} sub-agents · ${st.tools.toLocaleString()} tool calls · ${fmtDur(st.activeMs)} of agent work`, color: '#F59E0B' } });
+    out.toBlob((b) => { c.dispose(); if (b) { download(`gander-tower-${day.day || 'today'}.png`, b); say('Poster saved to your downloads.'); } }, 'image/png');
   }
 
   async function dayFor(key) {
@@ -234,11 +264,11 @@
   }
 
   async function record() {
-    if (exBusy) return;
+    if (exBusy || !createCity) return;
     exBusy = true; exCancel = false; exProgress = 0; exNote = '';
     if (exUrl) { URL.revokeObjectURL(exUrl); exUrl = ''; }
+    let stage = null;
     try {
-      await loadTowerArt();
       exNote = 'Reading the day…';
       const d = await dayFor(exDay);
       if (!d.rooms.length) { exNote = 'No agents were seen that day. Pick another day, or try the sample day.'; exBusy = false; return; }
@@ -247,6 +277,9 @@
       const c = document.createElement('canvas'); c.width = w; c.height = h; c.className = 'stagecanvas';
       exStage.replaceChildren(c);
       const ctx = c.getContext('2d');
+      stage = stageCity(w, h);
+      const E = stage.c;
+      E.setMode('director');
       const mime = ['video/mp4;codecs=avc1.640028', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
       const stream = c.captureStream(30);
       const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 10_000_000 } : undefined);
@@ -254,13 +287,13 @@
       rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       const done = new Promise((res) => (rec.onstop = res));
 
-      const R = createTowerRenderer(), D = createDirector({ close: 2300, wide: 2300, maxZ: 1.2, towers: true });
       const lay = layoutTowers(d.rooms), al = aliasMap(d.rooms), warp = makeWarp(d), st = dayStats(d);
       const total = exSecs * 1000, tailMs = 3400, speed = Math.max(1, (warp.end - warp.start) / total);
       const sig = [];
       for (const r of d.rooms) for (const g of r.g || []) sig.push([r.bornAt + g[0] * 1000, g[1], r.id]);
       sig.sort((p, q) => p[0] - q[0]);
-      let si = 0, ei = 0, prevWall = warp.start - 1, cm = null;
+      let si = 0, ei = 0, prevWall = warp.start - 1, fitted = false;
+      const tally = { w: 0, m: 0, n: 0 };
       const evs = (d.events || []).filter((e) => e[1] === 'ship');
       exNote = '';
       rec.start(250);
@@ -272,27 +305,23 @@
           const f = Math.min(1, t / total), wall = warp.toWall(f);
           const list = snapshotAt(d, wall).map((r) => ({ ...r, age: r.age / speed, since: wall - (wall - r.since) / speed }));
           const vis = new Set(list.map((r) => r.id));
-          let fired = 0;
-          while (si < sig.length && sig[si][0] <= wall) { if (sig[si][0] > prevWall && fired++ < 3 && vis.has(sig[si][2])) R.signal(sig[si][1], sig[si][2], t); si++; }
-          while (ei < evs.length && evs[ei][0] <= wall) { const cell = lay.cells.get(evs[ei][2]); if (cell && vis.has(cell.tower)) R.ship(cell.tower, t); ei++; }
-          prevWall = wall;
-          const s = f >= 1 ? { cam: fitCam(boundsOf(lay, vis), w, h, { t: 90, b: 150 }), focusId: null, room: null } : D.step(list, lay, vis, w, h, wall, t);
-          if (!cm) cm = { ...s.cam };
-          const k = 1 - Math.exp(-33 / 300);
-          cm.x += (s.cam.x - cm.x) * k; cm.y += (s.cam.y - cm.y) * k; cm.z += (s.cam.z - cm.z) * k;
           const wd = new Date(wall);
-          let cap = null;
-          if (s.room && f < 1) {
-            const cell = lay.cells.get(s.room.id), root = d.rooms.find((x) => x.id === cell.tower);
-            const proj = root ? labelFor(root, exHide, al) : '';
-            cap = { title: s.room.id === cell.tower ? proj : `${proj} · ${labelFor(s.room, exHide, al)}`, sub: STATE_LABEL[s.room.state] || s.room.state, color: STATE_COLORS[s.room.state] || '#888' };
-          }
-          R.frame(ctx, w, h, {
-            rooms: list, layout: lay, sky: skyAt(wd.getHours() + wd.getMinutes() / 60), hide: exHide, aliases: al, motion: true, signals: true, lapse: true,
-            focusId: s.focusId, caption: cap, watermark: true,
+          // only the rooms that exist at this moment are laid out, so the towers grow as the day goes
+          E.setData({ rooms: list, layout: layoutSubset(lay, vis), aliases: al, clusters: [], sky: skyAt(wd.getHours() + wd.getMinutes() / 60), hide: exHide, motion: true, lapse: true, clock: wall, counts: tally });
+          let fired = 0;
+          while (si < sig.length && sig[si][0] <= wall) { tally[sig[si][1]]++; if (sig[si][0] > prevWall && fired++ < 3 && vis.has(sig[si][2])) E.signal(sig[si][1], sig[si][2]); si++; }
+          while (ei < evs.length && evs[ei][0] <= wall) { const cell = lay.cells.get(evs[ei][2]); if (cell && vis.has(cell.tower)) E.ship(cell.tower); ei++; }
+          prevWall = wall;
+          if (f >= 1 && !fitted) { fitted = true; E.setMode('fit'); }
+          E.frame(1000 + t, w, h, 1);
+          ctx.drawImage(stage.gl, 0, 0, w, h);
+          const fid = f < 1 ? E.focusId : null, fr = fid && list.find((x) => x.id === fid);
+          const cp = fr ? captionOf(fr, list, lay, al, exHide) : null;
+          drawOverlay(ctx, w, h, {
+            logo: art && art.logo, caption: cp ? { title: cp.title, sub: STATE_LABEL[fr.state] || fr.state, color: cp.color } : null,
             clock: wd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '  ·  ' + list.length + (list.length === 1 ? ' room' : ' rooms'),
             endCard: t > total ? { alpha: (t - total) / 700, kicker: d.sample ? 'A sample day' : niceDay(d.day), title: 'A day on the floor', stats: statLines(st) } : null,
-          }, cm, t);
+          });
           exProgress = Math.min(1, t / (total + tailMs));
           requestAnimationFrame(step);
         }
@@ -310,36 +339,83 @@
         exStage.replaceChildren();
       }
     } catch (e) { exNote = 'Recording failed: ' + (e && e.message || e); }
+    if (stage) stage.c.dispose();
     exBusy = false; exProgress = 0;
+  }
+  // the day's full layout, cut down to the rooms that exist so far (a room never moves once placed)
+  function layoutSubset(lay, vis) {
+    const cells = new Map();
+    for (const [id, c] of lay.cells) if (vis.has(id)) cells.set(id, c);
+    return { cells, towers: lay.towers.filter((t) => vis.has(t.id)).map((t) => ({ ...t, ids: t.ids.filter((id) => vis.has(id)) })) };
   }
   function closeExport() { exCancel = true; exportOpen = false; }
 
   onMount(() => {
-    loadTowerArt();
+    let dead = false;
     loadDay(false).then(() => loadDay(true));   // what is known now, then whatever the transcripts add
-    // inside the dashboard the tower takes whatever is left of the window, so its caption is never below the fold
+    // the 3D engine is a big download, so it is fetched only when this view opens
+    Promise.all([import('./city/city.js'), loadCityArt()]).then(([mod, a]) => {
+      if (dead) return;
+      createCity = mod.createCity; art = a;
+      try { city = createCity(canvas, { overlay }); city.setArt(a); ready = true; roomsAt = 0; window.__towerCity = city; }
+      catch (e) { failed = 'This browser could not start the 3D view (WebGL is off or blocked).'; }
+    }).catch(() => { failed = 'The 3D view could not be loaded.'; });
+    // inside the dashboard the tower takes whatever is left of the window
     const host = !kiosk && wrap && wrap.parentElement && wrap.parentElement.classList.contains('office-wrap') ? wrap.parentElement : null;
-    const fitH = () => { if (host && !document.fullscreenElement) host.style.height = Math.max(440, window.innerHeight - (host.getBoundingClientRect().top + window.scrollY) - 14) + 'px'; };
+    const fitH = () => { if (host && !document.fullscreenElement) host.style.height = Math.max(380, window.innerHeight - (host.getBoundingClientRect().top + window.scrollY) - 14) + 'px'; };
     fitH(); const fitTimer = setInterval(fitH, 1200); window.addEventListener('resize', fitH);
     const poll = setInterval(() => loadDay(false), 15000);
     raf = requestAnimationFrame(tick);
     document.addEventListener('fullscreenchange', onFsChange);
     if (kiosk) hideTimer = setTimeout(() => (chromeHidden = true), 2600);
-    return () => { clearInterval(fitTimer); window.removeEventListener('resize', fitH); if (host) host.style.height = ''; cancelAnimationFrame(raf); clearInterval(poll); clearTimeout(hideTimer); document.removeEventListener('fullscreenchange', onFsChange); if (exUrl) URL.revokeObjectURL(exUrl); };
+    return () => { dead = true; clearInterval(fitTimer); window.removeEventListener('resize', fitH); if (host) host.style.height = ''; cancelAnimationFrame(raf); clearInterval(poll); clearTimeout(hideTimer); document.removeEventListener('fullscreenchange', onFsChange); if (exUrl) URL.revokeObjectURL(exUrl); if (city) city.dispose(); };
   });
-  // a new agent list is a reason to look again right away
-  $effect(() => { void agents; void $towerShow; roomsAt = 0; });
+  // a new agent list or a changed switch is a reason to look again right away
+  $effect(() => { void agents; void procs; void $towerShow; void $towerHide; void $towerProcs; void $towerSky; void $towerMotion; roomsAt = 0; });
 </script>
 
 <div class="tower" class:overlay class:kiosk={kiosk || fishbowl} bind:this={wrap}>
-  <canvas bind:this={canvas} onwheel={onWheel} onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onpointerleave={() => (hoverId = null)}
+  <canvas bind:this={canvas} onwheel={onWheel} onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onpointerleave={() => (pointing = false)} class:point={pointing}
     aria-label="Tower view: {counts.towers} towers, {counts.rooms} rooms, {counts.working} working"></canvas>
+  {#if failed}<div class="boot">{failed}</div>{:else if !ready}<div class="boot">Raising the city…</div>{/if}
+  {#if cap && !exportOpen}
+    <div class="cap" style="--c:{cap.color}"><span class="capbar"></span><div><div class="captitle">{cap.title}</div><div class="capsub">{cap.sub}</div></div></div>
+  {/if}
+
+  {#if worksOpen}
+    <div class="works" role="dialog" aria-label="The Works: background processes">
+      <div class="workshd"><b>🏭 The Works</b><span class="sigtot">{procs.length} background process{procs.length === 1 ? '' : 'es'}. Green is safe to close, amber needs a look first.</span>
+        <button class="x" onclick={() => (worksOpen = false)} aria-label="Close">✕</button></div>
+      <div class="worksbody"><ProcsStrip {procs} /></div>
+    </div>
+  {/if}
+
+  {#if sigSel}
+    <div class="sigpop" style="left:{sigSel.left}px;top:{sigSel.top}px" role="dialog" aria-label="{SIGNALS[sigSel.kind].label} calls today">
+      <div class="sighd"><span class="sigdot" style="background:{SIGNALS[sigSel.kind].color}"></span><b>{SIGNALS[sigSel.kind].label}</b>
+        <span class="sigtot">{sigSel.sum.total} call{sigSel.sum.total === 1 ? '' : 's'} today{sigSel.sum.last ? ' · last ' + clockOf(sigSel.sum.last) : ''}</span>
+        <button class="x" onclick={() => (sigSel = null)} aria-label="Close">✕</button></div>
+      <div class="sigwhat">{SIG_WHAT[sigSel.kind]}</div>
+      {#if !sigSel.rows.length}
+        <div class="signone">No calls of this kind yet today. A train runs here when one happens.</div>
+      {:else}
+        {#each sigSel.rows as row (row.id)}
+          <button class="sigrow" onclick={() => goRoom(row.id)} title="Go to this room">
+            <span class="signame">{row.name}{#if row.proj}<span class="sigproj"> · {row.proj}</span>{/if}</span>
+            {#if row.live}<span class="siglive">live</span>{/if}
+            <span class="sigcount">{row.count}</span>
+          </button>
+        {/each}
+        {#if sigSel.more}<div class="signone">and {sigSel.more} more room{sigSel.more === 1 ? '' : 's'}</div>{/if}
+      {/if}
+    </div>
+  {/if}
 
   {#if !overlay}
     <div class="bar" class:hidden={chromeHidden}>
-      <label class="chip" title="The camera cuts between the skyline and whoever is busy. Scroll or drag to take over; it comes back after 25 seconds."><input type="checkbox" bind:checked={$towerDirector} /> 🎬 Director</label>
-      <label class="chip" title="A light strand from the sky to a room each time its agent calls outside: the web, a connected tool, the network."><input type="checkbox" bind:checked={$towerSignals} /> ✨ Signals</label>
-      <label class="chip" title="Walking geese, steam, sparks and camera moves. Off draws a still picture twice a second."><input type="checkbox" bind:checked={$towerMotion} /> ▶ Motion</label>
+      <label class="chip" title="The camera stands in the middle of the ring and turns to the skyline, the Works and whoever is busy. Drag to look around, scroll to walk closer; it comes back after 25 seconds."><input type="checkbox" bind:checked={$towerDirector} /> 🎬 Director</label>
+      <label class="chip" title="A steam train runs along the viaduct to a station and back each time an agent calls outside: the web (airship), a connected tool (clock tower), the network (semaphore tower)."><input type="checkbox" bind:checked={$towerSignals} /> ✨ Signals</label>
+      <label class="chip" title="Walking geese, engines, steam, sparks and camera moves. Off draws a still picture twice a second."><input type="checkbox" bind:checked={$towerMotion} /> ▶ Motion</label>
       <label class="chip" title="Replace project and agent names with Project A, Workshop, Library… for when someone else can see the screen."><input type="checkbox" bind:checked={$towerHide} /> 🙈 Hide names</label>
       <select class="chip sel" bind:value={$towerSky} title="The sky follows your clock, or stays where you put it.">
         <option value="auto">Sky: your clock</option><option value="dawn">Sky: dawn</option><option value="day">Sky: day</option><option value="dusk">Sky: dusk</option><option value="night">Sky: night</option>
@@ -347,6 +423,7 @@
       <select class="chip sel" bind:value={$towerShow} title="Today keeps every tower built since midnight, dark once its session ends. Live shows only sessions still open.">
         <option value="today">Show: all of today</option><option value="live">Show: live only</option>
       </select>
+      <label class="chip" title="The Works: one running engine beside the towers for each background process your sessions left running (dev servers, watchers, plugin runtimes). Click an engine for the list with Kill."><input type="checkbox" bind:checked={$towerProcs} /> 🏭 Works{procs.length ? ' ' + procs.length : ''}</label>
       <button class="chip btn" onclick={fitAll} title="Back to the whole skyline">⤢ Fit</button>
       <span class="sep"></span>
       <button class="chip btn hot" onclick={() => { exportOpen = true; exNote = ''; }} title="Record the day as a short video you can post">🎞 Time-lapse</button>
@@ -354,8 +431,9 @@
       <button class="chip btn" onclick={toggleFishbowl} title="Full screen, no controls, the director running. Good for a second monitor.">{fishbowl ? '✕ Leave fishbowl' : '⛶ Fishbowl'}</button>
       <button class="chip btn" onclick={copyOverlayLink} title="Copy a link that shows only the tower on a see-through background, for a stream overlay in OBS">📡 Stream overlay</button>
     </div>
-    {#if !counts.rooms}
+    {#if !counts.rooms && !emptyOff}
       <div class="empty">
+        <button class="emptyx" onclick={closeEmpty} aria-label="Close this message" title="Close">✕</button>
         <strong>No towers yet today.</strong>
         <span>Each Claude Code session builds one. Start a session, or press 🎞 Time-lapse and pick the sample day to see how it looks.</span>
       </div>
@@ -418,6 +496,30 @@
   .tower.kiosk { border-radius: 0; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
+  canvas.point { cursor: pointer; }
+  .boot { position: absolute; inset: 0; display: grid; place-items: center; color: #f1ead8; font-size: 15px; pointer-events: none; }
+  .cap { position: absolute; z-index: 2; left: 18px; bottom: 16px; max-width: min(720px, 80%); display: flex; gap: 12px; align-items: stretch; pointer-events: none;
+    padding: 10px 16px 10px 10px; border-radius: 12px; background: rgba(12, 10, 8, 0.62); backdrop-filter: blur(6px); color: #fff; }
+  .capbar { width: 6px; border-radius: 3px; background: var(--c); flex: none; }
+  .captitle { font-size: 19px; font-weight: 800; line-height: 1.2; }
+  .capsub { font-size: 13.5px; opacity: 0.88; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 660px; }
+  .works { position: absolute; z-index: 6; left: 12px; right: 12px; bottom: 12px; max-height: 52%; display: flex; flex-direction: column;
+    background: var(--color-background-primary, #15182b); color: var(--color-text-primary, #f1ead8); border: 1px solid rgba(201, 163, 90, 0.6); border-radius: 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
+  .workshd { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid rgba(201, 163, 90, 0.3); font-size: 13px; }
+  .worksbody { overflow: auto; padding: 0 12px 12px; }
+  .sigpop { position: absolute; z-index: 6; width: 300px; max-height: 320px; overflow: auto; background: rgba(21, 24, 43, 0.96); color: #f1ead8;
+    border: 1px solid rgba(201, 163, 90, 0.55); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); }
+  .sighd { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+  .sigdot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .sigtot { flex: 1; font-size: 11px; opacity: 0.75; }
+  .sigwhat, .signone { font-size: 11px; line-height: 1.45; opacity: 0.75; }
+  .sigrow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(201, 163, 90, 0.25); border-radius: 8px; padding: 5px 8px; }
+  .sigrow:hover { background: rgba(201, 163, 90, 0.18); }
+  .signame { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sigproj { opacity: 0.6; }
+  .siglive { font-size: 10px; color: #34d399; }
+  .sigcount { font-variant-numeric: tabular-nums; font-weight: 700; }
   .bar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; z-index: 3; transition: opacity 0.4s; }
   .bar.hidden { opacity: 0; pointer-events: none; }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font-size: 12.5px; line-height: 1.2; color: #f4ecd8;
@@ -431,6 +533,8 @@
   .sep { flex: 1 1 8px; }
   .empty { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); max-width: 430px; text-align: center; display: flex; flex-direction: column; gap: 6px;
     padding: 16px 20px; border-radius: 12px; background: rgba(14, 16, 30, 0.78); color: #f4ecd8; border: 1px solid rgba(201, 163, 90, 0.45); font-size: 13.5px; line-height: 1.5; z-index: 2; }
+  .emptyx { position: absolute; top: 4px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: #f4ecd8; font-size: 15px; cursor: pointer; }
+  .emptyx:hover { background: rgba(255, 255, 255, 0.14); }
   .note { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6; padding: 8px 14px; border-radius: 10px; background: rgba(14, 16, 30, 0.9); color: #fff; font-size: 13px; max-width: 80%; text-align: center; }
   .scrim { position: absolute; inset: 0; z-index: 8; background: rgba(4, 6, 16, 0.66); display: flex; align-items: center; justify-content: center; padding: 14px; }
   .dialog { width: min(680px, 100%); max-height: 100%; overflow: auto; background: #15182b; color: #f1ead8; border: 1px solid rgba(201, 163, 90, 0.55); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }

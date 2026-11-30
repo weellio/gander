@@ -223,3 +223,32 @@ test('sampleDay: a believable made-up day that every other function accepts', ()
   assert.equal(M.snapshotAt(d, w.toWall(1)).length, d.rooms.length);
   assert.ok(M.dayStats(d).ships >= 1);
 });
+
+test('signalSummary(): who called outside, busiest room first, with the last moment', () => {
+  const rooms = [
+    { id: 'a', bornAt: T0, g: [[10, 'w'], [20, 'w'], [30, 'n']] },
+    { id: 'b', bornAt: T0 + 60000, g: [[5, 'w']] },
+    { id: 'c', bornAt: T0, g: [] },
+    { id: 'd', bornAt: T0 },
+  ];
+  const w = M.signalSummary(rooms, 'w');
+  assert.equal(w.total, 3);
+  assert.deepEqual(w.by.map((b) => [b.id, b.count]), [['a', 2], ['b', 1]]);
+  assert.equal(w.last, T0 + 65000);
+  assert.equal(M.signalSummary(rooms, 'n').total, 1);
+  const m = M.signalSummary(rooms, 'm');
+  assert.equal(m.total, 0);
+  assert.deepEqual(m.by, []);
+});
+
+test('signalKind() and isShip(): a network command is seen after a cd or inside a chain', () => {
+  assert.equal(M.signalKind('Bash cd /repo && curl -s http://localhost:3131/'), 'n');
+  assert.equal(M.signalKind('Bash cd web; npm install'), 'n');
+  assert.equal(M.signalKind('Bash (gh pr list)'), 'n');
+  assert.equal(M.signalKind('Bash cd /repo && git status'), '');
+  assert.equal(M.signalKind('Bash ls highlight'), '');
+  assert.equal(M.signalKind('Read curl.md'), '');
+  assert.equal(M.isShip('Bash cd /repo && git add -A && git push origin main'), true);
+  assert.equal(M.isShip('Bash git push'), true);
+  assert.equal(M.isShip('Bash echo done'), false);
+});
