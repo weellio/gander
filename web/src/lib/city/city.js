@@ -85,6 +85,62 @@ export function createCity(canvas, opts = {}) {
   const marks = [];                          // landmarks on the square: each opens one of the dashboard's own panels
   const roofGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 3).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2);   // a ridge roof: 1 long, 0.75 tall, 0.866 deep
   const windowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffc66b').multiplyScalar(1.35), toneMapped: false });
+  const domeGeo = new THREE.SphereGeometry(0.5, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);                 // a dome: 1 across, 0.5 tall, standing on y = 0
+  const pyrGeo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4);                          // a hip roof: 1 x 1 at the eaves, 1 tall
+  const mansGeo = new THREE.CylinderGeometry(Math.SQRT1_2 * 0.66, Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4);   // a mansard: 1 x 1 at the eaves, sloping in
+  const octGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
+  // two surfaces painted in code, light grey so a wall or a roof colour tints them: dressed stone blocks, and roof tiles
+  const paint = (draw, rx = 1, ry = 1) => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); let sd = 99;
+    draw(g, 256, () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; });
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  };
+  const ashlar = paint((g, n, r) => {
+    g.fillStyle = '#b9b3a6'; g.fillRect(0, 0, n, n);
+    const rows = 8, h = n / rows;
+    for (let j = 0; j < rows; j++) { let x = j % 2 ? -n / 8 : 0; while (x < n) { const w = n / 4 + (r() - 0.5) * 14, v = 214 + Math.floor(r() * 38); g.fillStyle = `rgb(${v},${v - 3},${v - 10})`; g.fillRect(x + 1.5, j * h + 1.5, w - 3, h - 3); x += w; } }
+    for (let k = 0; k < 500; k++) { g.fillStyle = `rgba(60,48,36,${r() * 0.1})`; g.fillRect(r() * n, r() * n, 2 + r() * 3, 2 + r() * 9); }
+    const gr = g.createLinearGradient(0, 0, 0, n); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(40,28,18,0.28)'); g.fillStyle = gr; g.fillRect(0, 0, n, n);
+  });
+  const tiles = paint((g, n, r) => {
+    g.fillStyle = '#8f8f8f'; g.fillRect(0, 0, n, n);
+    const rows = 10, h = n / rows, w = n / 10;
+    for (let j = 0; j < rows; j++) for (let i = -1; i < 11; i++) { const v = 190 + Math.floor(r() * 60); g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.roundRect((i + (j % 2) * 0.5) * w + 1, j * h + 1, w - 2, h + 5, [0, 0, 9, 9]); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.3)'; g.stroke(); }
+  });
+  const flat = (color, metalness = 0.05, roughness = 0.9, map = ashlar) => new THREE.MeshStandardMaterial({ color, metalness, roughness, map });
+  const CIV = {
+    sand: flat(0xd6b480), cream: flat(0xe6d2a6), ochre: flat(0xbd8a4c), plaster: flat(0xae9a80), umber: flat(0x86654a),
+    slate: flat(0x5d6c78, 0.2, 0.7, tiles), verdigris: flat(0x62ab95, 0.4, 0.6, tiles), terracotta: flat(0xd07a48, 0.1, 0.8, tiles),
+    gold: flat(0xb98a34, 0.85, 0.42, null), trim: flat(0xefe2c2, 0.05, 0.8, null), envelope: flat(0xd0a068, 0.1, 0.75, tiles), envelope2: flat(0xa85f44, 0.1, 0.75, tiles),
+    clock: new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff1c9').multiplyScalar(1.15), toneMapped: false }),
+  };
+  // the air: airships and balloons that drift round the town, outside the railway
+  const airG = new THREE.Group(); if (!overlay) world.add(airG);
+  const airships = [];
+  if (!overlay) {
+    const ship = (env) => {
+      const g = new THREE.Group();
+      g.add(mesh(GEO.sphere, env, 6.4, 1.9, 1.9));
+      for (const dx of [-1.6, 0, 1.6]) { const rb = mesh(GEO.torus, MAT.brass, 1.94 * Math.sqrt(1 - (dx / 3.2) ** 2), 1.94 * Math.sqrt(1 - (dx / 3.2) ** 2), 1.2, dx, 0, 0); rb.rotation.y = Math.PI / 2; g.add(rb); }
+      g.add(box(MAT.wood, 1.9, 0.5, 0.62, 0.2, -1.38, 0), box(MAT.brass, 2.0, 0.06, 0.7, 0.2, -1.12, 0));
+      for (const dx of [-0.6, 1.0]) for (const dz of [-0.26, 0.26]) g.add(rod(MAT.darkIron, V(dx, -1.12, dz), V(dx * 1.2, -0.8, dz * 1.6), 0.02));
+      g.add(box(env === CIV.envelope ? MAT.rust : CIV.envelope, 1.2, 1.5, 0.07, -2.75, 0, 0), box(env === CIV.envelope ? MAT.rust : CIV.envelope, 1.2, 0.07, 1.5, -2.75, 0, 0));
+      const nose = mesh(GEO.cone, MAT.brass, 0.55, 0.7, 0.55, 3.25, 0, 0); nose.rotation.z = -Math.PI / 2; g.add(nose);
+      for (const dx of [-0.2, 0.6]) g.add(mesh(GEO.sphere, windowMat, 0.16, 0.16, 0.16, dx, -1.36, 0.33));
+      return fuse(g);
+    };
+    const balloon = (env) => {
+      const g = new THREE.Group();
+      g.add(mesh(GEO.sphere, env, 2.5, 2.9, 2.5, 0, 0, 0));
+      const neck = mesh(GEO.cone, env, 1.5, 1.3, 1.5, 0, -1.55, 0); neck.rotation.x = Math.PI; g.add(neck);
+      const band = mesh(GEO.torus, MAT.brass, 2.52, 2.52, 2, 0, 0, 0); band.rotation.x = Math.PI / 2; g.add(band);
+      g.add(box(MAT.wood, 0.62, 0.48, 0.62, 0, -2.75, 0));
+      for (const [dx, dz] of [[-0.28, -0.28], [0.28, -0.28], [-0.28, 0.28], [0.28, 0.28]]) g.add(rod(MAT.darkIron, V(dx, -2.5, dz), V(dx * 1.9, -1.95, dz * 1.9), 0.015));
+      return fuse(g);
+    };
+    const fleet = [['s', CIV.envelope, 20, 15, 0.2, 0.032], ['s', CIV.envelope2, 34, 21, 2.3, 0.024], ['b', CIV.terracotta, 27, 13, 4.1, 0.012], ['s', CIV.cream, 46, 26, 5.2, 0.02], ['b', CIV.verdigris, 40, 18, 1.2, -0.01], ['b', CIV.gold, 16, 11, 3.2, 0.015]];
+    for (const [kind, env, r, h, a0, sp] of fleet) { const g = kind === 's' ? ship(env) : balloon(env); airG.add(g); airships.push({ g, r, h, a: a0, sp, ship: kind === 's' }); }
+  }
   const smoke = makeParticles(1600, false), sparks = makeParticles(1400, true);
   scene.add(smoke.points, sparks.points);
   const works = makeWorks();
@@ -238,10 +294,10 @@ export function createCity(canvas, opts = {}) {
     // work take the front streets, and the ones whose work is over stand on the streets behind.
     const rowOf = rowsFor(layout.towers);
     const items = [];
-    if (worksOn) items.push({ id: 'works', w: works.width + 1.2, live: true });
+    if (worksOn) items.push({ id: 'works', w: works.width + 1.2, back: 0 });
     let top = 3;
-    for (const t of layout.towers) { items.push({ id: t.id, w: t.w * S + 1.8, t, live: !rowOf.get(t.id) }); for (const id of t.ids) { const c = layout.cells.get(id); if (c) top = Math.max(top, -c.y * S + PAD); } }
-    const order = items.filter((i) => i.live).concat(items.filter((i) => !i.live));
+    for (const t of layout.towers) { items.push({ id: t.id, w: t.w * S + 1.8 + (t.rank || 0) * 3.2, t, back: rowOf.get(t.id) || 0 }); for (const id of t.ids) { const c = layout.cells.get(id); if (c) top = Math.max(top, -c.y * S + PAD); } }
+    const order = [0, 1, 2, 3].flatMap((k) => items.filter((i) => i.back === k));   // at work, finished, mansions, estates
     const totalW = order.reduce((a, i) => a + i.w + GAP, 0);
     const rowW = Math.max(30, Math.sqrt(totalW * PITCH * 2.1));          // about twice as wide as it is deep
     const lines = [[]]; let used = 0;
@@ -260,7 +316,8 @@ export function createCity(canvas, opts = {}) {
     const stiltY = U.stilt * S;
     let lampN = 0;
     for (const it of items) {
-      const lift = it.id === 'works' ? 0 : PAD;
+      const rank = (it.t && it.t.rank) || 0;
+      const lift = it.id === 'works' ? 0 : PAD + (rank === 2 ? 1.75 : rank === 1 ? 0.75 : 0);
       const g = new THREE.Group(); g.position.set(it.x, lift, it.z); world.add(g);
       const slot = { g, x: it.x, z: it.z, row: it.row, lift, w: it.w, top: 4, id: it.id, cage: null, cageY: 0, statics: [] };
       slots.set(it.id, slot);
@@ -269,6 +326,28 @@ export function createCity(canvas, opts = {}) {
       slot.tcx = tcx; slot.tw = tw;
       const add = (o) => { g.add(o); slot.statics.push(o); return o; };
       if (lift) { add(box(MAT.stone, it.w + 1.7, lift, 6.6, 0, -lift / 2, 0.5)); add(box(MAT.brick, it.w + 1.7, 0.3, 0.3, 0, 0.15, 3.65)); }
+      if (rank) {
+        // a mansion stands on a terrace with a turret at each front corner; an estate stands on a stepped hill
+        const hw = (it.w + 1.7) / 2;
+        for (let k = 1; k <= (rank === 2 ? 3 : 1); k++) { const th = (lift - PAD) * (1 - k / (rank === 2 ? 4 : 2)); add(box(MAT.stone, it.w + 1.7 + k * 1.3, th + PAD, 6.6 + k * 1.0, 0, -lift + (th + PAD) / 2, 0.5)); }
+        for (const sx of [-1, 1]) {
+          const tx = sx * (hw - 0.55), tz = 3.25, hT = 2.6 + rank * 0.5;
+          add(mesh(GEO.cyl, MAT.brick, 1.0, hT, 1.0, tx, hT / 2, tz)); add(mesh(GEO.cone, MAT.rust, 1.3, 1.1, 1.3, tx, hT + 0.55, tz));
+          add(mesh(GEO.sphere, glow('#ffc66b', 1.5), 0.16, 0.2, 0.16, tx, hT * 0.62, tz + 0.5));
+          add(mesh(GEO.cyl, MAT.brass, 0.03, 0.6, 0.03, tx, hT + 1.35, tz));
+        }
+        for (let k = 0; k < 5; k++) add(box(MAT.brick, 1.5 - k * 0.0, 0.14, 0.34, 0, -k * (lift / 5) - 0.07, 3.82 + k * 0.34));   // the steps up
+      }
+      if (rank === 2) {
+        // the airship dock: a landing pad on an iron mast behind the house, with a moored ship
+        const ax = (it.w + 1.7) / 2 - 1.4, az = -1.9, ay = 3.4;
+        add(mesh(GEO.cyl, MAT.iron, 0.16, ay, 0.16, ax, ay / 2, az)); add(mesh(GEO.cyl, MAT.woodDark, 2.5, 0.12, 2.5, ax, ay, az));
+        add(mesh(GEO.torus, MAT.brass, 2.5, 2.5, 2.5, ax, ay + 0.08, az).rotateX(Math.PI / 2));
+        for (let k = 0; k < 6; k++) add(mesh(GEO.sphere, glow(k % 2 ? '#ff8a5a' : '#ffc66b', 1.6), 0.13, 0.13, 0.13, ax + Math.cos(k * 1.047) * 1.15, ay + 0.12, az + Math.sin(k * 1.047) * 1.15));
+        add(mesh(GEO.sphere, MAT.copper, 2.6, 1.15, 1.15, ax, ay + 1.75, az)); add(box(MAT.wood, 0.9, 0.3, 0.42, ax, ay + 0.95, az));
+        for (const dx of [-0.38, 0.38]) add(rod(MAT.darkIron, V(ax + dx, ay + 1.1, az), V(ax + dx * 2, ay + 1.45, az), 0.015));
+        add(mesh(GEO.cone, MAT.brass, 0.5, 0.5, 0.5, ax - 1.45, ay + 1.75, az).rotateZ(Math.PI / 2));
+      }
       add(box(MAT.woodDark, tw + 0.3, 0.16, DEPTH + 0.3, 0, stiltY - 0.08, 0));
       const legs = Math.max(2, Math.round(tw / 3) + 1);
       for (let i = 0; i < legs; i++) {
@@ -286,6 +365,17 @@ export function createCity(canvas, opts = {}) {
         const fy = -(c.y + c.h) * S; if (!floors.has(fy)) floors.set(fy, []); floors.get(fy).push(id);
       }
       slot.top = ttop + 1.6;
+      for (const bk of t.blocks || []) {
+        // a folded storey: V is brick, X is stone, L and C are copper, each banded in brass and marked with its numeral
+        const bw = bk.w * S + 0.2, bh = bk.h * S, bx = (bk.x + bk.w / 2) * S - tcx, by = -(bk.y + bk.h) * S;
+        const mat = bk.sym === 'V' ? MAT.brick : bk.sym === 'X' ? MAT.stone : MAT.copper;
+        add(box(mat, bw, bh - 0.06, DEPTH + 0.1, bx, by + bh / 2, 0));
+        for (const yy of [0.05, bh - 0.08]) add(box(MAT.brass, bw + 0.12, 0.09, DEPTH + 0.22, bx, by + yy, 0));
+        const wn = Math.max(4, Math.round(bw / 0.6));
+        for (let k = 0; k < wn; k++) if (Math.abs((k + 0.5) / wn - 0.5) > 0.3 && (bk.sym !== 'V' || k % 2 === 0)) add(box(windowMat, 0.2, bh * 0.36, 0.05, bx - bw / 2 + (bw * (k + 0.5)) / wn, by + bh * 0.52, DEPTH / 2 + 0.07));
+        const plate = makeLabel({ h: bh * 0.56, style: 'brass', max: 20, minPx: 17 });
+        plate.userData.set(bk.sym + '  ' + bk.rows + ' floors'); plate.position.set(bx, by + bh / 2, DEPTH / 2 + 0.16); add(plate);
+      }
       for (const e of tops.values()) {
         const rw = e.b - e.a + 0.5, rc = (e.a + e.b) / 2, rh = 1.05;
         const shape = new THREE.Shape(); shape.moveTo(-rw / 2, 0); shape.lineTo(rw / 2, 0); shape.lineTo(rw * 0.22, rh); shape.lineTo(-rw * 0.22, rh); shape.closePath();
@@ -441,36 +531,128 @@ export function createCity(canvas, opts = {}) {
     }
     shadows(ringG);
     // The land round the town: streets of small houses on a grid, so the town stands in a city and not on bare ground.
-    { const key = 'v2|' + HX.toFixed(1) + '|' + ZB + '|' + (art.rooms ? 'a' : '');
+    { const key = 'v4|' + HX.toFixed(1) + '|' + ZB + '|' + (art.rooms ? 'a' : '');
       if (key !== blocksKey) {
         blocksKey = key;
         blocksG.traverse((m) => { if (m.isMesh && m.userData.own) m.geometry.dispose(); }); blocksG.clear();
-        const hg = new THREE.Group(), walls = [MAT.brick, MAT.wood, MAT.tin, MAT.stone, MAT.woodDark];
+        const hg = new THREE.Group();
         let seed = 1234567;
         const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-        // Blocks of two or three houses with an avenue between blocks; each house a little off its mark and a little turned.
+        const one = (list) => list[Math.min(list.length - 1, Math.floor(rnd() * list.length))];
+        const WALLS = [CIV.sand, CIV.cream, CIV.ochre, CIV.plaster, CIV.umber, MAT.brick, MAT.brick, MAT.wood], ROOFS = [MAT.rust, MAT.rust, CIV.slate, CIV.terracotta, CIV.verdigris];
+        // Blocks of two or three lots with an avenue between blocks; each building a little off its mark and a little turned.
         const xs = [], zs = [];
         { let x = 0, n = 0; while (x < HX + 86) { xs.push(x); n++; x += 6.6 + rnd() * 1.6 + (n % 3 === 0 ? 4.2 : 0.9); } }
         { let z = ZB - 78, n = 0; while (z < ZF + 34) { zs.push(z); n++; z += 7.4 + rnd() * 1.4 + (n % 2 === 0 ? 4.6 : 0.8); } }
         const cols = xs.slice(1).map((x) => -x).reverse().concat(xs);
         const keep = [[-HX - 2.6, town.cz], [HX + 2.6, town.cz], [0, ZB - 2.6]];
-        const turned = (m, ry) => { m.rotation.y = ry; return m; };
+        const Y0 = 0.22;
         for (const gx of cols) for (const gz of zs) {
-          const r1 = rnd(), r2 = rnd(), r3 = rnd(), r4 = rnd(), r5 = rnd(), r6 = rnd(), r7 = rnd();
+          const r1 = rnd(), r2 = rnd(), r3 = rnd(), r4 = rnd(), r5 = rnd(), r6 = rnd(), r7 = rnd(), r8 = rnd();
           const x = gx + (r6 - 0.5) * 1.5, z = gz + (r7 - 0.5) * 1.6;
           if (Math.abs(x) < HX + 7.5 && z > ZB - 7.5 && z < ZF + 7.5) continue;                 // the town itself
           if (keep.some(([kx, kz]) => Math.hypot(x - kx, z - kz) < 9)) continue;                  // the stations
-          if (r1 < 0.16) continue;                                                              // a yard here and there
-          const side = r1 > 0.86, ry = (r2 - 0.5) * 0.22 + (side ? Math.PI / 2 : 0);              // one in seven stands side on
-          const w = 3.6 + r2 * 2.2, d = 3.6 + r3 * 2.0, h = 2.2 + r4 * r4 * 7, rh = 1.0 + r5 * 1.2, wall = walls[Math.floor(r1 * 97) % walls.length];
-          const hs = new THREE.Group(); hs.position.set(x, 0, z); hs.rotation.y = ry; hg.add(hs);
-          hs.add(box(MAT.stone, w + 1.1, 0.22, d + 1.1, 0, 0.11, 0));                             // its lot
-          hs.add(box(wall, w, h, d, 0, 0.22 + h / 2, 0));
-          hs.add(mesh(roofGeo, MAT.rust, w + 0.5, rh / 0.75, (d + 0.5) / 0.866, 0, 0.22 + h + rh / 3, 0));
-          hs.add(box(MAT.brick, 0.42, 1.2, 0.42, w * (r3 - 0.5) * 0.6, 0.22 + h + rh * 0.75, -d * 0.2));
-          const wc = Math.max(2, Math.round(w / 1.5)), wr = Math.max(1, Math.floor((h - 0.6) / 1.9));
-          for (let i = 0; i < wc; i++) for (let j = 0; j < wr; j++) if (rnd() < 0.7) hs.add(box(windowMat, 0.5, 0.75, 0.06, -w / 2 + (w * (i + 0.5)) / wc, 0.22 + 1.2 + j * 1.9, d / 2 + 0.02));
-          if (r5 > 0.8) { hs.add(mesh(GEO.cyl, MAT.copper, 1.5, 1.6, 1.5, -w * 0.2, 0.22 + h + 1.5, d * 0.1)); for (const [dx, dz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) hs.add(box(MAT.iron, 0.1, 0.9, 0.1, -w * 0.2 + dx, 0.22 + h + 0.4, d * 0.1 + dz)); }
+          if (r1 < 0.13) continue;                                                              // a yard here and there
+          const front = z > ZF - 2;                                                             // between the camera and the town: keep it low
+          const far = Math.hypot(Math.max(0, Math.abs(x) - HX - 7.5), Math.max(0, ZB - 7.5 - z, z - ZF - 7.5));
+          const grand = clamp(1 - far / 50, 0, 1) * 0.55 + (0.5 + 0.5 * Math.sin(x * 0.047 + 1.3) * Math.cos(z * 0.052 - 0.7)) * 0.45;   // big near the town, and in a few districts
+          const hs = new THREE.Group(); hs.position.set(x, 0, z); hs.rotation.y = (r2 - 0.5) * 0.24 + (r1 > 0.9 ? Math.PI / 2 : 0); hg.add(hs);
+          const a = (o) => { hs.add(o); return o; };
+          const w = 3.6 + r2 * 2.2, d = 3.6 + r3 * 2.0, wall = one(WALLS), roof = one(ROOFS);
+          const wins = (ww, dd, yb, hh, cx = 0, cz = 0) => {
+            const wc = Math.max(2, Math.round(ww / 1.4)), wr = Math.max(1, Math.floor((hh - 0.5) / 1.8)), sc = Math.max(2, Math.round(dd / 1.5));
+            for (let i = 0; i < wc; i++) for (let j = 0; j < wr; j++) if (rnd() < 0.72) a(box(windowMat, 0.46, 0.8, 0.06, cx - ww / 2 + (ww * (i + 0.5)) / wc, yb + 1.15 + j * 1.8, cz + dd / 2 + 0.02));
+            for (let i = 0; i < sc; i++) for (let j = 0; j < wr; j++) if (rnd() < 0.5) a(box(windowMat, 0.06, 0.8, 0.46, cx + ww / 2 + 0.02, yb + 1.15 + j * 1.8, cz - dd / 2 + (dd * (i + 0.5)) / sc));
+          };
+          const finial = (fx, fy, fz, k = 1) => { a(mesh(GEO.cyl, CIV.gold, 0.07 * k, 1.1 * k, 0.07 * k, fx, fy + 0.55 * k, fz)); a(mesh(GEO.sphere, CIV.gold, 0.26 * k, 0.26 * k, 0.26 * k, fx, fy + 1.1 * k, fz)); };
+          const gable = (ww, dd, yb, rh, mat, cx = 0, cz = 0) => a(mesh(roofGeo, mat, ww + 0.5, rh / 0.75, (dd + 0.5) / 0.866, cx, yb + rh / 3, cz));
+          const hip = (ww, dd, yb, rh, mat, cx = 0, cz = 0) => a(mesh(pyrGeo, mat, ww + 0.5, rh, dd + 0.5, cx, yb + rh / 2, cz));
+          const lot = (ww, dd) => a(box(MAT.stone, ww + 1.1, Y0, dd + 1.1, 0, Y0 / 2, 0));
+          const pickCivic = !front && r8 < 0.07 + grand * 0.3, works = !front && !pickCivic && r8 > 0.93;
+          const kind = pickCivic ? one(['dome', 'dome', 'clock', 'clock', 'twin', 'round', 'round', 'mansard']) : works ? one(['factory', 'gas']) : one(['gable', 'gable', 'hip', 'wing', 'wing', 'mansard']);
+          if (kind === 'dome') {
+            // a hall: columns and a pediment in front, a drum, a gold dome and a lantern
+            const bw = w * 1.12, bd = d * 1.12, bh = 3 + r4 * 3.2, top = Y0 + bh + 0.26, r = Math.min(bw, bd) * 0.37, dh = 1 + r5 * 1.3, dm = r5 > 0.72 ? CIV.verdigris : CIV.gold;
+            lot(bw, bd + 0.8); a(box(wall, bw, bh, bd, 0, Y0 + bh / 2, 0)); a(box(CIV.trim, bw + 0.45, 0.26, bd + 0.45, 0, Y0 + bh + 0.13, 0));
+            const nc = bw > 5 ? 6 : 4; for (let i = 0; i < nc; i++) a(mesh(GEO.cyl, CIV.trim, 0.3, bh * 0.82, 0.3, -bw * 0.34 + (bw * 0.68 * i) / (nc - 1), Y0 + bh * 0.41, bd / 2 + 0.34));
+            a(box(CIV.trim, bw * 0.78, 0.22, 0.9, 0, Y0 + bh * 0.82 + 0.11, bd / 2 + 0.2)); a(mesh(roofGeo, CIV.trim, bw * 0.78, 0.9 / 0.75, 0.9 / 0.866, 0, Y0 + bh * 0.82 + 0.22 + 0.3, bd / 2 + 0.2));
+            wins(bw, bd, Y0, bh);
+            a(mesh(octGeo, wall, r * 2, dh, r * 2, 0, top + dh / 2, 0)); a(mesh(octGeo, CIV.trim, r * 2 + 0.3, 0.16, r * 2 + 0.3, 0, top + dh, 0));
+            for (let i = 0; i < 8; i++) a(box(windowMat, 0.3, dh * 0.55, 0.3, Math.cos(i * 0.785 + 0.39) * r * 0.93, top + dh * 0.5, Math.sin(i * 0.785 + 0.39) * r * 0.93));
+            a(mesh(domeGeo, dm, r * 2.12, r * 2.5, r * 2.12, 0, top + dh + 0.08, 0));
+            a(mesh(GEO.cyl, CIV.trim, r * 0.5, 0.6, r * 0.5, 0, top + dh + 0.08 + r * 1.25 + 0.2, 0)); a(mesh(domeGeo, dm, r * 0.56, r * 0.7, r * 0.56, 0, top + dh + 0.08 + r * 1.25 + 0.5, 0)); finial(0, top + dh + r * 1.25 + 0.75, 0, 0.8);
+            if (bw > 4.6) for (const sx of [-1, 1]) { a(mesh(octGeo, wall, 1.1, 1.3, 1.1, sx * (bw / 2 - 0.7), top + 0.65, bd / 2 - 0.7)); a(mesh(domeGeo, dm, 1.2, 1.4, 1.2, sx * (bw / 2 - 0.7), top + 1.3, bd / 2 - 0.7)); }
+          } else if (kind === 'clock') {
+            // a clock tower over a low wing: four lit faces, a belfry and a tall spire
+            const sq = 2 + r2 * 0.9, th = 8 + r4 * 7.5, sh = 2.6 + r5 * 2.6, cy = Y0 + th * 0.84, sm = r5 > 0.5 ? CIV.slate : CIV.verdigris;
+            lot(w, d); a(box(wall, w, 2.7, d, 0, Y0 + 1.35, 0)); hip(w, d, Y0 + 2.7, 1.2, roof); wins(w, d, Y0, 2.7);
+            a(box(wall, sq, th, sq, 0, Y0 + th / 2, 0));
+            for (const fy of [0.68, 1]) a(box(CIV.trim, sq + 0.42, 0.26, sq + 0.42, 0, Y0 + th * fy + (fy === 1 ? 0.13 : 0), 0));
+            for (let i = 0; i < 4; i++) {
+              const ang = (i * Math.PI) / 2, ox = Math.sin(ang) * (sq / 2 + 0.04), oz = Math.cos(ang) * (sq / 2 + 0.04);
+              const face = mesh(GEO.cyl, CIV.clock, sq * 0.68, 0.06, sq * 0.68, ox, cy, oz); face.rotation.x = Math.PI / 2; face.rotation.z = -ang; a(face);
+              const ring = mesh(GEO.torus, CIV.gold, sq * 0.72, sq * 0.72, 1.4, ox, cy, oz); ring.rotation.y = ang; a(ring);
+              const hand = box(MAT.darkIron, 0.07, sq * 0.26, 0.05, ox + Math.sin(ang) * 0.05, cy + sq * 0.1, oz + Math.cos(ang) * 0.05); hand.rotation.y = ang; a(hand);
+              for (let j = 0; j < Math.floor((th * 0.6) / 2.1); j++) { const wn = box(windowMat, 0.36, 0.9, 0.06, ox, Y0 + 3.6 + j * 2.1, oz); wn.rotation.y = ang; a(wn); }
+            }
+            a(box(wall, sq * 0.8, 1.1, sq * 0.8, 0, Y0 + th + 0.26 + 0.55, 0)); for (let i = 0; i < 4; i++) { const ang = (i * Math.PI) / 2, ar = box(windowMat, sq * 0.36, 0.7, 0.06, Math.sin(ang) * (sq * 0.4 + 0.02), Y0 + th + 0.8, Math.cos(ang) * (sq * 0.4 + 0.02)); ar.rotation.y = ang; a(ar); }
+            a(mesh(pyrGeo, sm, sq * 0.8 + 0.5, sh, sq * 0.8 + 0.5, 0, Y0 + th + 1.36 + sh / 2, 0)); finial(0, Y0 + th + 1.36 + sh - 0.25, 0, 0.9);
+            for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) a(mesh(GEO.cone, sm, 0.42, 1.1, 0.42, dx * sq * 0.5, Y0 + th + 0.8, dz * sq * 0.5));
+          } else if (kind === 'twin') {
+            // a great hall: a nave with a tall gable, and two towers in front under onion domes
+            const nw = w * 0.82, nd = d * 1.25, nh = 4 + r4 * 3, tr = 1.05 + r2 * 0.25, th = nh + 2.6 + r5 * 2.4, dm = r3 > 0.5 ? CIV.gold : CIV.verdigris;
+            lot(nw + 2.2, nd); a(box(wall, nw, nh, nd, 0, Y0 + nh / 2, 0));
+            const nave = mesh(roofGeo, roof, nd + 0.4, 2.2 / 0.75, (nw + 0.5) / 0.866, 0, Y0 + nh + 2.2 / 3, 0); nave.rotation.y = Math.PI / 2; a(nave);
+            const rose = mesh(GEO.cyl, CIV.clock, 1.3, 0.06, 1.3, 0, Y0 + nh * 0.72, nd / 2 + 0.04); rose.rotation.x = Math.PI / 2; a(rose); a(mesh(GEO.torus, CIV.gold, 1.4, 1.4, 1.4, 0, Y0 + nh * 0.72, nd / 2 + 0.05));
+            a(box(MAT.woodDark, 1.1, 1.9, 0.08, 0, Y0 + 0.95, nd / 2 + 0.04)); wins(nw, nd, Y0 + 0.6, nh - 1.4, 0, 0);
+            for (const sx of [-1, 1]) {
+              const tx = sx * (nw / 2 + tr * 0.55), tz = nd / 2 - tr * 0.6;
+              a(mesh(octGeo, wall, tr * 2, th, tr * 2, tx, Y0 + th / 2, tz)); a(mesh(octGeo, CIV.trim, tr * 2 + 0.3, 0.2, tr * 2 + 0.3, tx, Y0 + th, tz)); a(mesh(octGeo, CIV.trim, tr * 2 + 0.2, 0.16, tr * 2 + 0.2, tx, Y0 + th * 0.6, tz));
+              for (let j = 0; j < 3; j++) a(box(windowMat, 0.34, 0.85, 0.06, tx, Y0 + th * (0.28 + j * 0.22), tz + tr * 0.93));
+              a(mesh(GEO.sphere, dm, tr * 2.25, tr * 2.5, tr * 2.25, tx, Y0 + th + tr * 0.95, tz)); a(mesh(GEO.cone, dm, tr * 1.1, tr * 1.7, tr * 1.1, tx, Y0 + th + tr * 2.6, tz)); finial(tx, Y0 + th + tr * 3.2, tz, 0.7);
+            }
+          } else if (kind === 'round') {
+            // a round tower: brass bands, a ring of windows, a cone or a dome on top
+            const r = 1.4 + r2 * 0.9, th = 5.5 + r4 * 6.5, capm = r5 > 0.5 ? roof : CIV.gold;
+            a(mesh(GEO.cyl, MAT.stone, r * 2 + 1.6, Y0, r * 2 + 1.6, 0, Y0 / 2, 0)); a(mesh(GEO.cyl, wall, r * 2, th, r * 2, 0, Y0 + th / 2, 0));
+            for (const fy of [0.34, 0.68, 1]) a(mesh(GEO.cyl, fy === 1 ? CIV.trim : MAT.brass, r * 2 + 0.22, 0.16, r * 2 + 0.22, 0, Y0 + th * fy, 0));
+            for (let lv = 0; lv < 3; lv++) for (let i = 0; i < 6; i++) if (rnd() < 0.75) a(box(windowMat, 0.3, 0.8, 0.3, Math.cos(i * 1.047 + lv * 0.5) * (r - 0.12), Y0 + th * (0.17 + lv * 0.34), Math.sin(i * 1.047 + lv * 0.5) * (r - 0.12)));
+            if (r3 > 0.45) { a(mesh(GEO.cone, capm, r * 2 + 0.7, r * 1.9, r * 2 + 0.7, 0, Y0 + th + 0.08 + r * 0.95, 0)); finial(0, Y0 + th + r * 1.8 - 0.3, 0, 0.8); }
+            else { a(mesh(domeGeo, capm, r * 2 + 0.2, r * 2.3, r * 2 + 0.2, 0, Y0 + th + 0.08, 0)); finial(0, Y0 + th + r * 1.15, 0, 0.8); }
+            if (r1 > 0.55) { a(box(wall, r * 1.5, 2.6, r * 1.3, r * 1.2, Y0 + 1.3, 0.3)); hip(r * 1.5, r * 1.3, Y0 + 2.6, 1, roof, r * 1.2, 0.3); }
+          } else if (kind === 'factory') {
+            // a works: saw-tooth roof and two tall stacks
+            const fw = w * 1.25, fh = 2.8 + r4 * 1.6;
+            lot(fw, d); a(box(MAT.brick, fw, fh, d, 0, Y0 + fh / 2, 0)); wins(fw, d, Y0, fh);
+            for (let i = 0; i < 3; i++) a(mesh(roofGeo, i % 2 ? CIV.slate : MAT.tin, fw / 3, 1.1 / 0.75, (d + 0.3) / 0.866 * 1, -fw / 3 + (fw / 3) * i, Y0 + fh + 0.36, 0));
+            for (const [sx, k] of [[-fw * 0.3, 1], [fw * 0.32, 0.78]]) { const sh2 = (6.5 + r5 * 4) * k; a(mesh(GEO.cyl, MAT.brick, 0.75, sh2, 0.75, sx, Y0 + sh2 / 2, -d * 0.28)); a(mesh(GEO.cyl, MAT.brass, 0.86, 0.2, 0.86, sx, Y0 + sh2 - 0.5, -d * 0.28)); a(mesh(GEO.cyl, MAT.darkIron, 0.6, 0.3, 0.6, sx, Y0 + sh2 + 0.1, -d * 0.28)); }
+          } else if (kind === 'gas') {
+            // a gasometer: an iron drum in a ring of posts under a copper dome
+            const r = 2 + r2 * 0.6, th = 2.4 + r4 * 2.4;
+            a(mesh(GEO.cyl, MAT.stone, r * 2 + 1.6, Y0, r * 2 + 1.6, 0, Y0 / 2, 0)); a(mesh(GEO.cyl, MAT.iron, r * 2, th, r * 2, 0, Y0 + th / 2, 0));
+            for (const fy of [0.3, 0.65, 1]) a(mesh(GEO.cyl, MAT.brass, r * 2 + 0.14, 0.12, r * 2 + 0.14, 0, Y0 + th * fy, 0));
+            a(mesh(domeGeo, MAT.copper, r * 2, r * 0.9, r * 2, 0, Y0 + th, 0));
+            for (let i = 0; i < 8; i++) a(box(MAT.darkIron, 0.14, th + 1.6, 0.14, Math.cos(i * 0.785) * (r + 0.3), Y0 + (th + 1.6) / 2, Math.sin(i * 0.785) * (r + 0.3)));
+            a(mesh(GEO.torus, MAT.darkIron, (r + 0.3) * 2, (r + 0.3) * 2, 1.2, 0, Y0 + th + 1.6, 0)).rotation.x = Math.PI / 2;
+          } else {
+            // a house: a gable, a hip roof or a mansard, often with a wing or a turret, never two alike
+            const h = front ? 2.2 + r4 * 1.6 : 2.4 + r4 * r4 * (5 + grand * 5), rh = 1.1 + r5 * 1.3;
+            lot(w, d); a(box(wall, w, h, d, 0, Y0 + h / 2, 0)); wins(w, d, Y0, h);
+            a(box(CIV.trim, w + 0.24, 0.16, d + 0.24, 0, Y0 + h - 0.08, 0)); a(box(CIV.umber, w + 0.14, 0.5, d + 0.14, 0, Y0 + 0.25, 0));
+            a(box(MAT.woodDark, 0.6, 1.15, 0.07, w * (r5 - 0.5) * 0.5, Y0 + 0.58, d / 2 + 0.05)); if (r4 > 0.6) a(box(one(ROOFS), 1.3, 0.08, 0.7, w * (r5 - 0.5) * 0.5, Y0 + 1.35, d / 2 + 0.36));
+            if (kind === 'mansard' && !front) {
+              a(box(CIV.trim, w + 0.3, 0.18, d + 0.3, 0, Y0 + h + 0.09, 0)); a(mesh(mansGeo, CIV.slate, w + 0.2, 1.5, d + 0.2, 0, Y0 + h + 0.18 + 0.75, 0));
+              for (let i = 0; i < Math.max(2, Math.round(w / 1.6)); i++) a(box(windowMat, 0.4, 0.6, 0.3, -w / 2 + (w * (i + 0.5)) / Math.max(2, Math.round(w / 1.6)), Y0 + h + 0.75, d / 2 - 0.12));
+              if (r3 > 0.5) { a(mesh(octGeo, wall, 1.1, 1, 1.1, 0, Y0 + h + 1.68 + 0.5, 0)); a(mesh(domeGeo, r1 > 0.5 ? CIV.gold : CIV.verdigris, 1.3, 1.5, 1.3, 0, Y0 + h + 2.68, 0)); finial(0, Y0 + h + 3.2, 0, 0.6); }
+            } else if (kind === 'hip') hip(w, d, Y0 + h, rh * 1.25, roof);
+            else gable(w, d, Y0 + h, rh, roof);
+            a(box(MAT.brick, 0.42, 1.3, 0.42, w * (r3 - 0.5) * 0.6, Y0 + h + rh * 0.7, -d * 0.2));
+            if (kind === 'wing') {
+              const ww = w * 0.55, wd = d * 0.6, wh = h * (0.55 + r3 * 0.3), wx = (r1 > 0.5 ? 1 : -1) * w * 0.34, wz = d * 0.5;
+              a(box(wall, ww, wh, wd, wx, Y0 + wh / 2, wz)); hip(ww, wd, Y0 + wh, 1, roof, wx, wz); wins(ww, wd, Y0, wh, wx, wz);
+            }
+            if (!front && r5 > 0.78) { const tx = -w / 2 + 0.2, tz = d / 2 - 0.2, tt = h + 1.4; a(mesh(octGeo, wall, 1.3, tt, 1.3, tx, Y0 + tt / 2, tz)); a(mesh(GEO.cone, roof, 1.7, 1.7, 1.7, tx, Y0 + tt + 0.85, tz)); }
+          }
         }
         fuse(hg); blocksG.add(hg);
         blocksG.traverse((m) => { if (m.isMesh) m.receiveShadow = true; });
@@ -478,7 +660,7 @@ export function createCity(canvas, opts = {}) {
     // rooms
     const seen = new Set();
     for (const r of data.rooms) {
-      const cell = layout.cells.get(r.id); if (!cell) continue;
+      const cell = layout.cells.get(r.id); if (!cell || cell.fold) continue;
       const slot = slots.get(cell.tower); if (!slot) continue;
       seen.add(r.id);
       let v = views.get(r.id);
@@ -552,6 +734,7 @@ export function createCity(canvas, opts = {}) {
     let frontN = 0;
     for (const t of towers) if (live.has(t.id)) { m.set(t.id, 0); frontN++; }
     for (let i = towers.length - 1; i >= 0; i--) if (!m.has(towers[i].id)) { m.set(towers[i].id, frontN < 3 ? 0 : 1); frontN++; }
+    if (towers.length > 3) for (const t of towers) if (t.rank) m.set(t.id, 1 + t.rank);   // a mansion stands behind the towers, an estate behind the mansions
     return m;
   }
 
@@ -607,7 +790,7 @@ export function createCity(canvas, opts = {}) {
     data = { ...data, ...d };
     const wc = data.clusters.filter((c) => c.key !== 'orphan');
     works.update(wc, data.hide, now / 1000, 0, smoke, false);
-    const key = [...data.layout.cells.values()].map((c) => c.id + ':' + c.x + ':' + c.y).join('|') + '#' + wc.map((c) => c.bots.length).join(',') + (art.rooms ? 'a' : '') + (data.hide ? 'h' : '') + '@' + (() => { const m = rowsFor(data.layout.towers); return data.layout.towers.map((t) => m.get(t.id)).join(''); })();
+    const key = [...data.layout.cells.values()].map((c) => c.id + ':' + c.x + ':' + c.y + (c.fold || '')).join('|') + '#' + wc.map((c) => c.bots.length).join(',') + (art.rooms ? 'a' : '') + (data.hide ? 'h' : '') + '@' + (() => { const m = rowsFor(data.layout.towers); return data.layout.towers.map((t) => m.get(t.id)).join(''); })();
     if (key !== layoutKey) { layoutKey = key; rebuild(); }
     for (const k of Object.keys(stations)) stations[k].setCount((data.counts && data.counts[k]) || 0);
   }
@@ -717,6 +900,12 @@ export function createCity(canvas, opts = {}) {
       world.traverse((o) => { if (o.isLight && o.userData.lamp) o.intensity = lerp(1.5, 9, night); });
     }
     if (scenery) scenery.update(dt, t, haze, nightK, motion);
+    for (const sp of airships) {
+      if (motion) sp.a += dt * sp.sp;
+      const rx = town.hx + sp.r, rz = (town.zf - town.zb) / 2 + sp.r, bob = Math.sin(t * 0.5 + sp.r) * 0.5;
+      sp.g.position.set(Math.cos(sp.a) * rx, sp.h + bob, town.cz + Math.sin(sp.a) * rz);
+      if (sp.ship) sp.g.rotation.y = -Math.atan2(Math.cos(sp.a) * rz * Math.sign(sp.sp), -Math.sin(sp.a) * rx * Math.sign(sp.sp));
+    }
 
     // rooms
     const lightsFor = [], busy = new Map(), tint = new Map();
@@ -921,7 +1110,11 @@ export function createCity(canvas, opts = {}) {
     // is the view far enough out that a click should fly to a tower first, and not into one room
     get far() { return cam.dist > townGoal().dist * 0.6; },
     fit() { cam.manual = false; cam.focus = null; cam.shot = { kind: 'pan', len: 16000 }; cam.shotAt = now; },
-    focusRoom(id) { cam.manual = false; cam.focus = id; cam.shot = { kind: 'room', id, len: 30000 }; cam.shotAt = now; },
+    focusRoom(id) {
+      const c = data.layout.cells.get(id);
+      if (c && c.fold) { cam.manual = false; cam.focus = null; cam.shot = { kind: 'tower', tower: c.tower, len: 30000 }; cam.shotAt = now; return; }   // a folded room: its tower
+      cam.manual = false; cam.focus = id; cam.shot = { kind: 'room', id, len: 30000 }; cam.shotAt = now;
+    },
     focusTower(id) { cam.manual = false; cam.focus = null; cam.shot = { kind: 'tower', tower: id, len: 30000 }; cam.shotAt = now; },
     focusWorks() { cam.manual = false; cam.focus = null; cam.shot = { kind: 'works', len: 30000 }; cam.shotAt = now; },
     snap() { cam.first = true; },

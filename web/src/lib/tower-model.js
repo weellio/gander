@@ -59,7 +59,19 @@ export function groupByRoot(rooms) {
 // never moves once placed (a time-lapse shows the same rooms in the same spots).
 // Sub-agent rows are nudged sideways so the pile looks hand-built. Past
 // U.maxFloors + 1 rows the tower continues in a second stack beside the first.
-export function layoutTowers(rooms) {
+//
+// Before that, a tall tower folds like a Roman numeral. Floors whose work is all over are the ones: five of
+// them become one V storey, ten an X, fifty an L, a hundred a C. Only as many are folded as it takes to get
+// the tower back into one stack, oldest first, so the newest work keeps its own rooms. Folded storeys sit at
+// the bottom, biggest first. A folded room keeps a cell (the storey's), marked `fold`. tower.rank says what
+// the tower has become: 0 a tower, 1 a mansion (it holds an X), 2 an estate (an L or a C).
+export const FOLDS = [['C', 100], ['L', 50], ['X', 10], ['V', 5]];
+export function romanBlocks(n) {
+  const out = [];
+  for (const [sym, v] of FOLDS) while (n >= v) { out.push({ sym, rows: v }); n -= v; }
+  return out;
+}
+export function layoutTowers(rooms, opts = {}) {
   const cells = new Map();
   const towers = [];
   const byProject = new Map();
@@ -72,38 +84,71 @@ export function layoutTowers(rooms) {
   let x = 0;
   for (const groups of byProject.values()) {
     const first = groups[0].root;
-    const tower = { id: first.id, project: first.project || '', name: first.name || '', x, w: U.hallW, stacks: [], ids: [], sessions: groups.length };
+    const tower = { id: first.id, project: first.project || '', name: first.name || '', x, w: U.hallW, stacks: [], ids: [], sessions: groups.length, blocks: [], folded: 0, rank: 0 };
     // everything in this project, in birth order, each tagged with its session's hall
     const all = [];
     for (const g of groups) { all.push({ r: g.root, home: g.root.id, hall: true }); for (const k of g.kids) all.push({ r: k, home: g.root.id, hall: false }); }
     all.sort((a, b) => (a.r.bornAt || 0) - (b.r.bornAt || 0) || (a.hall ? -1 : 1) || (a.r.id < b.r.id ? -1 : 1));
     const open = new Map();   // session -> its row that still has one free cell
-    let rows = 0;
-    const stackOf = (row) => {
-      const k = Math.floor(row / perStack);
+    const rowList = [];       // row -> [{ it, col }]
+    for (const it of all) {
+      let row, col;
+      const half = !it.hall && open.get(it.home);
+      if (half) { row = half.row; col = 1 - half.col; open.delete(it.home); }
+      else {
+        row = rowList.length; rowList.push([]);
+        col = it.hall ? 0 : hash(it.r.id) % 2;
+        if (!it.hall) open.set(it.home, { row, col });
+      }
+      rowList[row].push({ it, col });
+    }
+    // the fold: the fewest fives of finished floors that bring the tower back into one stack
+    const done = [];
+    if (opts.fold !== false) rowList.forEach((row, i) => { if (row.every((e) => e.it.r.ended)) done.push(i); });
+    let take = 0;
+    if (rowList.length > perStack) {
+      const most = Math.floor(done.length / 5) * 5;
+      for (take = 5; take <= most; take += 5) if (romanBlocks(take).length + rowList.length - take <= perStack) break;
+      if (take > most) take = most;
+    }
+    const gone = new Set(done.slice(0, take));
+    // what stands in the stack, bottom to top: the folded storeys, then the floors still kept as rooms
+    const units = [];
+    { let k = 0; const ids = done.slice(0, take);
+      for (const blk of romanBlocks(take)) { units.push({ block: blk, rows: ids.slice(k, k + blk.rows) }); k += blk.rows; } }
+    rowList.forEach((row, i) => { if (!gone.has(i)) units.push({ row, i }); });
+    const stackOf = (u) => {
+      const k = Math.floor(u / perStack);
       while (tower.stacks.length <= k) {
         const n = tower.stacks.length;
         tower.stacks.push({ stack: n, x: x + n * (U.hallW + U.annexGap), base: -U.stilt - (n ? 26 + 30 * (n % 2) : 0), ids: [] });
       }
       return tower.stacks[k];
     };
-    for (const it of all) {
-      let row, col;
-      const half = !it.hall && open.get(it.home);
-      if (half) { row = half.row; col = 1 - half.col; open.delete(it.home); }
-      else {
-        row = rows++;
-        col = it.hall ? 0 : hash(it.r.id) % 2;
-        if (!it.hall) open.set(it.home, { row, col });
+    units.forEach((u, n) => {
+      const st = stackOf(n), local = n % perStack, y = st.base - U.h * (local + 1);
+      if (u.block) {
+        const ids = [];
+        for (const i of u.rows) for (const e of rowList[i]) {
+          ids.push(e.it.r.id);
+          cells.set(e.it.r.id, { id: e.it.r.id, tower: tower.id, home: e.it.home, stack: st.stack, floor: local, col: 0, hall: true, fold: u.block.sym, x: st.x, y, w: U.hallW, h: U.h, kind: kindFor(e.it.r) });
+          st.ids.push(e.it.r.id);
+        }
+        tower.blocks.push({ sym: u.block.sym, rows: u.block.rows, ids, stack: st.stack, floor: local, x: st.x, y, w: U.hallW, h: U.h });
+        return;
       }
-      const st = stackOf(row), local = row % perStack;
-      const jx = it.hall ? 0 : (hash(tower.id + ':' + row) % 37) - 18;
-      cells.set(it.r.id, {
-        id: it.r.id, tower: tower.id, home: it.home, stack: st.stack, floor: local, col, hall: it.hall,
-        x: st.x + (it.hall ? 0 : col * U.w + jx), y: st.base - U.h * (local + 1), w: it.hall ? U.hallW : U.w, h: U.h, kind: kindFor(it.r),
-      });
-      st.ids.push(it.r.id); tower.ids.push(it.r.id);
-    }
+      for (const { it, col } of u.row) {
+        const jx = it.hall ? 0 : (hash(tower.id + ':' + u.i) % 37) - 18;
+        cells.set(it.r.id, {
+          id: it.r.id, tower: tower.id, home: it.home, stack: st.stack, floor: local, col, hall: it.hall,
+          x: st.x + (it.hall ? 0 : col * U.w + jx), y, w: it.hall ? U.hallW : U.w, h: U.h, kind: kindFor(it.r),
+        });
+        st.ids.push(it.r.id);
+      }
+    });
+    for (const it of all) tower.ids.push(it.r.id);
+    tower.folded = take;
+    tower.rank = tower.blocks.some((b) => b.sym === 'C' || b.sym === 'L') ? 2 : tower.blocks.some((b) => b.sym === 'X') ? 1 : 0;
     tower.w = U.hallW + (tower.stacks.length - 1) * (U.hallW + U.annexGap);
     towers.push(tower);
     x += tower.w + U.gap;

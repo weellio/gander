@@ -263,3 +263,62 @@ test('signalSummary(): names what was called, per room and overall; old entries 
   assert.deepEqual(s.by[0].names, [{ name: 'docs: query', count: 2 }, { name: 'tracker: list', count: 1 }]);
   assert.deepEqual(s.names, [{ name: 'docs: query', count: 2 }, { name: 'tracker: list', count: 2 }]);
 });
+
+// ── the fold: a tall tower folds its finished floors like a Roman numeral ──────
+function sessions(n, endedN, project = 'big') {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(room('sess:' + project + i, { root: true, project, name: project, bornAt: T0 + i * 1000, ended: i < endedN }));
+  return out;
+}
+
+test('fold: romanBlocks spells a count of floors in C, L, X and V', () => {
+  assert.deepEqual(M.romanBlocks(5).map((b) => b.sym), ['V']);
+  assert.deepEqual(M.romanBlocks(45).map((b) => b.sym).join(''), 'XXXXV');
+  assert.deepEqual(M.romanBlocks(165).map((b) => b.sym).join(''), 'CLXV');
+  assert.deepEqual(M.romanBlocks(4), []);
+});
+
+test('fold: a tower that fits one stack is left alone, finished or not', () => {
+  const lay = M.layoutTowers(sessions(9, 9));
+  assert.equal(lay.towers[0].folded, 0);
+  assert.equal(lay.towers[0].blocks.length, 0);
+  assert.equal(lay.towers[0].rank, 0);
+});
+
+test('fold: only as many fives as it takes to get back into one stack, oldest first', () => {
+  const rooms = sessions(12, 11);
+  const t = M.layoutTowers(rooms).towers[0];
+  assert.equal(t.folded, 5);                                   // V + 7 floors = 8, fits
+  assert.deepEqual(t.blocks.map((b) => b.sym), ['V']);
+  assert.equal(t.stacks.length, 1);
+  assert.equal(t.rank, 0);
+  const lay = M.layoutTowers(rooms);
+  assert.equal(lay.cells.get('sess:big0').fold, 'V');           // the oldest five are in the storey
+  assert.equal(lay.cells.get('sess:big4').fold, 'V');
+  assert.equal(lay.cells.get('sess:big5').fold, undefined);     // the sixth keeps its own room
+  assert.equal(lay.cells.get('sess:big11').fold, undefined);    // and so does the one still at work
+  assert.equal(lay.cells.get('sess:big0').floor, 0);            // the storey is at the bottom
+  assert.equal(lay.cells.get('sess:big5').floor, 1);
+});
+
+test('fold: ten finished floors make an X and a mansion, fifty an L and an estate', () => {
+  const m = M.layoutTowers(sessions(21, 20)).towers[0];
+  assert.ok(m.blocks.some((b) => b.sym === 'X'));
+  assert.equal(m.rank, 1);
+  assert.equal(m.stacks.length, 1);
+  const e = M.layoutTowers(sessions(52, 51)).towers[0];
+  assert.deepEqual(e.blocks.map((b) => b.sym), ['L']);
+  assert.equal(e.rank, 2);
+  assert.equal(e.stacks.length, 1);
+  assert.equal(e.ids.length, 52);                               // every room is still counted
+});
+
+test('fold: floors with someone still at work are never folded, and fold:false leaves all as rooms', () => {
+  const live = M.layoutTowers(sessions(30, 0)).towers[0];
+  assert.equal(live.folded, 0);
+  assert.ok(live.stacks.length > 1);                            // it still spills into a second stack
+  const off = M.layoutTowers(sessions(30, 30), { fold: false }).towers[0];
+  assert.equal(off.folded, 0);
+  const lay = M.layoutTowers(sessions(30, 30));
+  assert.equal(overlaps([...new Map([...lay.cells.values()].map((c) => [c.x + ':' + c.y, c])).values()]), 0);   // storeys and rooms never share a place
+});

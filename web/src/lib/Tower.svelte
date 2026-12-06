@@ -6,7 +6,7 @@
   // short time-lapse or a poster.
   import { onMount } from 'svelte';
   import { STATE_COLORS, STATE_LABEL } from './states.js';
-  import { towerDirector, towerSignals, towerMotion, towerHide, towerSky, towerShow, towerProcs } from './stores.js';
+  import { towerDirector, towerSignals, towerMotion, towerHide, towerSky, towerShow, towerProcs, towerFold } from './stores.js';
   import { layoutTowers, liveRooms, snapshotAt, makeWarp, dayStats, sampleDay, skyAt, SKY_PRESETS, aliasMap, labelFor, signalKind, signalSummary, SIGNALS, isShip, fmtDur } from './tower-model.js';
   import { loadCityArt, drawOverlay } from './city/art.js';
   import ProcsStrip from './ProcsStrip.svelte';
@@ -61,8 +61,8 @@
       list = list.filter((r) => liveRoots.has(top(r).id));
     }
     rooms = list;
-    const key = list.map((r) => r.id + (r.parentId || '')).join('|');
-    if (key !== layoutKey) { layoutKey = key; layout = layoutTowers(list); aliases = aliasMap(list); }
+    const key = ($towerFold ? 'f' : '') + list.map((r) => r.id + (r.parentId || '') + (r.ended ? 'e' : '')).join('|');
+    if (key !== layoutKey) { layoutKey = key; layout = layoutTowers(list, { fold: $towerFold }); aliases = aliasMap(list); }
     counts = { towers: layout.towers.length, rooms: list.length, working: list.filter((r) => r.live && !r.ended && r.state !== 'idle' && r.state !== 'done').length };
     roomsAt = now;
     if (city) city.setData({
@@ -247,7 +247,7 @@
     const now = Date.now(), w = 1920, h = 1080;
     const list = liveRooms(day, agents, now);
     if (!list.length) { say('Nothing on the skyline yet. Start a session, or try the time-lapse with the sample day.'); return; }
-    const lay = layoutTowers(list), st = dayStats({ rooms: list, events: day.events });
+    const lay = layoutTowers(list, { fold: $towerFold }), st = dayStats({ rooms: list, events: day.events });
     const { gl, c } = stageCity(w, h);
     c.setMode('fit');
     c.setData({ rooms: list, layout: lay, aliases: aliasMap(list), clusters: worksOn ? buildClusters(procs) : [], sky: skyAt(hourNow(now)), hide: exHide, motion: true, clock: now, counts: {} });
@@ -374,7 +374,7 @@
     return () => { dead = true; clearInterval(fitTimer); window.removeEventListener('resize', fitH); if (host) host.style.height = ''; cancelAnimationFrame(raf); clearInterval(poll); clearTimeout(hideTimer); document.removeEventListener('fullscreenchange', onFsChange); if (exUrl) URL.revokeObjectURL(exUrl); if (city) city.dispose(); };
   });
   // a new agent list or a changed switch is a reason to look again right away
-  $effect(() => { void agents; void procs; void $towerShow; void $towerHide; void $towerProcs; void $towerSky; void $towerMotion; roomsAt = 0; });
+  $effect(() => { void agents; void procs; void $towerShow; void $towerFold; void $towerHide; void $towerProcs; void $towerSky; void $towerMotion; roomsAt = 0; });
 </script>
 
 <div class="tower" class:overlay class:kiosk={kiosk || fishbowl} bind:this={wrap}>
@@ -425,6 +425,7 @@
       <label class="chip" title="The camera stands in the middle of the ring and turns to the skyline, the Works and whoever is busy. Drag to look around, scroll to walk closer; it comes back after 25 seconds."><input type="checkbox" bind:checked={$towerDirector} /> 🎬 Director</label>
       <label class="chip" title="A steam train runs along the viaduct to a station and back each time an agent calls outside: the web (airship), a connected tool (clock tower), the network (semaphore tower)."><input type="checkbox" bind:checked={$towerSignals} /> ✨ Signals</label>
       <label class="chip" title="Walking geese, engines, steam, sparks and camera moves. Off draws a still picture twice a second."><input type="checkbox" bind:checked={$towerMotion} /> ▶ Motion</label>
+      <label class="chip" title="A tall tower folds its finished floors like a Roman numeral: five become one V storey, ten an X, fifty an L. A tower with an X is a mansion; one with an L is an estate on a hill. Both stand at the back. Switch off to see every room."><input type="checkbox" bind:checked={$towerFold} /> 🏛 Fold</label>
       <label class="chip" title="Replace project and agent names with Project A, Workshop, Library… for when someone else can see the screen."><input type="checkbox" bind:checked={$towerHide} /> 🙈 Hide names</label>
       <select class="chip sel" bind:value={$towerSky} title="The sky follows your clock, or stays where you put it.">
         <option value="auto">Sky: your clock</option><option value="dawn">Sky: dawn</option><option value="day">Sky: day</option><option value="dusk">Sky: dusk</option><option value="night">Sky: night</option>

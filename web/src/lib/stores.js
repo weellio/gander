@@ -28,6 +28,7 @@ export const towerDirector = persisted('aoc-tower-director', true); // the camer
 export const towerSignals = persisted('aoc-tower-signals', true);   // light strands for calls that leave the machine
 export const towerMotion = persisted('aoc-tower-motion', true);     // its own switch: this PC's reduce-motion setting does not decide it
 export const towerHide = persisted('aoc-tower-hide', false);        // Project A / Workshop instead of real names
+export const towerFold = persisted('aoc-tower-fold', true);         // a tall tower folds its finished floors into V / X / L storeys
 export const towerSky = persisted('aoc-tower-sky', 'auto');         // auto (your clock) | dawn | day | dusk | night
 export const towerProcs = persisted('aoc-tower-procs', true);       // the server room strip under the skyline
 export const towerShow = persisted('aoc-tower-show', 'today');      // today (every tower since midnight) | live
