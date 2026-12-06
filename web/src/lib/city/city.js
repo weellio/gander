@@ -111,7 +111,7 @@ export function createCity(canvas, opts = {}) {
   const CIV = {
     sand: flat(0xd6b480), cream: flat(0xe6d2a6), ochre: flat(0xbd8a4c), plaster: flat(0xae9a80), umber: flat(0x86654a),
     slate: flat(0x5d6c78, 0.2, 0.7, tiles), verdigris: flat(0x62ab95, 0.4, 0.6, tiles), terracotta: flat(0xd07a48, 0.1, 0.8, tiles),
-    gold: flat(0xb98a34, 0.85, 0.42, null), trim: flat(0xefe2c2, 0.05, 0.8, null), envelope: flat(0xd0a068, 0.1, 0.75, tiles), envelope2: flat(0xa85f44, 0.1, 0.75, tiles),
+    gold: flat(0xb98a34, 0.85, 0.42, null), trim: flat(0xbfae8a, 0.05, 0.85, null), envelope: flat(0xd0a068, 0.1, 0.75, tiles), envelope2: flat(0xa85f44, 0.1, 0.75, tiles),
     clock: new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff1c9').multiplyScalar(1.15), toneMapped: false }),
   };
   // the air: airships and balloons that drift round the town, outside the railway
@@ -296,19 +296,21 @@ export function createCity(canvas, opts = {}) {
     const items = [];
     if (worksOn) items.push({ id: 'works', w: works.width + 1.2, back: 0 });
     let top = 3;
-    for (const t of layout.towers) { items.push({ id: t.id, w: t.w * S + 1.8 + (t.rank || 0) * 3.2, t, back: rowOf.get(t.id) || 0 }); for (const id of t.ids) { const c = layout.cells.get(id); if (c) top = Math.max(top, -c.y * S + PAD); } }
+    for (const t of layout.towers) { items.push({ id: t.id, w: t.body ? t.w * S * 3.0 + 3.4 : t.w * S + 1.8, t, back: rowOf.get(t.id) || 0 }); for (const id of t.ids) { const c = layout.cells.get(id); if (c) top = Math.max(top, -c.y * S + PAD); } }
     const order = [0, 1, 2, 3].flatMap((k) => items.filter((i) => i.back === k));   // at work, finished, mansions, estates
     const totalW = order.reduce((a, i) => a + i.w + GAP, 0);
     const rowW = Math.max(30, Math.sqrt(totalW * PITCH * 2.1));          // about twice as wide as it is deep
     const lines = [[]]; let used = 0;
-    for (const it of order) { if (used && used + it.w + GAP > rowW) { lines.push([]); used = 0; } lines[lines.length - 1].push(it); used += it.w + GAP; }
+    let grandRow = false;
+    for (const it of order) { if (used && (used + it.w + GAP > rowW || (it.back >= 2 && !grandRow))) { lines.push([]); used = 0; } if (it.back >= 2) grandRow = true; lines[lines.length - 1].push(it); used += it.w + GAP; }
     let widest = 12;
     lines.forEach((line, r) => {
       const w = line.reduce((a, i) => a + i.w + GAP, 0); widest = Math.max(widest, w);
       let x = -w / 2;
       for (const it of line) { it.x = x + (it.w + GAP) / 2; it.z = -r * PITCH; it.row = r; x += it.w + GAP; }
     });
-    const HX = widest / 2 + 6, ZF = FRONT_Z, ZB = -(lines.length - 1) * PITCH - 8;
+    if (grandRow) for (const it of order) if (it.back >= 2) it.z -= 5;                       // the great houses stand well back from the last street
+    const HX = widest / 2 + 6, ZF = FRONT_Z, ZB = -(lines.length - 1) * PITCH - 8 - (grandRow ? 13 : 0);
     mainY = top + 2.6;
     town = { hx: HX, zf: ZF, zb: ZB, cz: (ZF + ZB) / 2, top, rows: lines.length };
     plaza.root.position.set(0, 0, PLAZA_Z); plaza.layout(10);
@@ -317,7 +319,7 @@ export function createCity(canvas, opts = {}) {
     let lampN = 0;
     for (const it of items) {
       const rank = (it.t && it.t.rank) || 0;
-      const lift = it.id === 'works' ? 0 : PAD + (rank === 2 ? 1.75 : rank === 1 ? 0.75 : 0);
+      const lift = it.id === 'works' ? 0 : PAD + (rank ? 0.7 + rank * 0.45 : 0);
       const g = new THREE.Group(); g.position.set(it.x, lift, it.z); world.add(g);
       const slot = { g, x: it.x, z: it.z, row: it.row, lift, w: it.w, top: 4, id: it.id, cage: null, cageY: 0, statics: [] };
       slots.set(it.id, slot);
@@ -326,30 +328,9 @@ export function createCity(canvas, opts = {}) {
       slot.tcx = tcx; slot.tw = tw;
       const add = (o) => { g.add(o); slot.statics.push(o); return o; };
       if (lift) { add(box(MAT.stone, it.w + 1.7, lift, 6.6, 0, -lift / 2, 0.5)); add(box(MAT.brick, it.w + 1.7, 0.3, 0.3, 0, 0.15, 3.65)); }
-      if (rank) {
-        // a mansion stands on a terrace with a turret at each front corner; an estate stands on a stepped hill
-        const hw = (it.w + 1.7) / 2;
-        for (let k = 1; k <= (rank === 2 ? 3 : 1); k++) { const th = (lift - PAD) * (1 - k / (rank === 2 ? 4 : 2)); add(box(MAT.stone, it.w + 1.7 + k * 1.3, th + PAD, 6.6 + k * 1.0, 0, -lift + (th + PAD) / 2, 0.5)); }
-        for (const sx of [-1, 1]) {
-          const tx = sx * (hw - 0.55), tz = 3.25, hT = 2.6 + rank * 0.5;
-          add(mesh(GEO.cyl, MAT.brick, 1.0, hT, 1.0, tx, hT / 2, tz)); add(mesh(GEO.cone, MAT.rust, 1.3, 1.1, 1.3, tx, hT + 0.55, tz));
-          add(mesh(GEO.sphere, glow('#ffc66b', 1.5), 0.16, 0.2, 0.16, tx, hT * 0.62, tz + 0.5));
-          add(mesh(GEO.cyl, MAT.brass, 0.03, 0.6, 0.03, tx, hT + 1.35, tz));
-        }
-        for (let k = 0; k < 5; k++) add(box(MAT.brick, 1.5 - k * 0.0, 0.14, 0.34, 0, -k * (lift / 5) - 0.07, 3.82 + k * 0.34));   // the steps up
-      }
-      if (rank === 2) {
-        // the airship dock: a landing pad on an iron mast behind the house, with a moored ship
-        const ax = (it.w + 1.7) / 2 - 1.4, az = -1.9, ay = 3.4;
-        add(mesh(GEO.cyl, MAT.iron, 0.16, ay, 0.16, ax, ay / 2, az)); add(mesh(GEO.cyl, MAT.woodDark, 2.5, 0.12, 2.5, ax, ay, az));
-        add(mesh(GEO.torus, MAT.brass, 2.5, 2.5, 2.5, ax, ay + 0.08, az).rotateX(Math.PI / 2));
-        for (let k = 0; k < 6; k++) add(mesh(GEO.sphere, glow(k % 2 ? '#ff8a5a' : '#ffc66b', 1.6), 0.13, 0.13, 0.13, ax + Math.cos(k * 1.047) * 1.15, ay + 0.12, az + Math.sin(k * 1.047) * 1.15));
-        add(mesh(GEO.sphere, MAT.copper, 2.6, 1.15, 1.15, ax, ay + 1.75, az)); add(box(MAT.wood, 0.9, 0.3, 0.42, ax, ay + 0.95, az));
-        for (const dx of [-0.38, 0.38]) add(rod(MAT.darkIron, V(ax + dx, ay + 1.1, az), V(ax + dx * 2, ay + 1.45, az), 0.015));
-        add(mesh(GEO.cone, MAT.brass, 0.5, 0.5, 0.5, ax - 1.45, ay + 1.75, az).rotateZ(Math.PI / 2));
-      }
+      if (rank) for (let k = 0; k < 6; k++) add(box(MAT.stone, 3.2, 0.14, 0.36, 0, -k * (lift / 6) - 0.07, 3.82 + k * 0.36));   // the steps up to a great house
       add(box(MAT.woodDark, tw + 0.3, 0.16, DEPTH + 0.3, 0, stiltY - 0.08, 0));
-      const legs = Math.max(2, Math.round(tw / 3) + 1);
+      const legs = t.body ? 0 : Math.max(2, Math.round(tw / 3) + 1);
       for (let i = 0; i < legs; i++) {
         const lx = -tw / 2 + 0.12 + (tw - 0.24) * (i / (legs - 1));
         for (const z of [DEPTH / 2 - 0.1, -DEPTH / 2 + 0.1]) add(box(MAT.wood, 0.16, stiltY, 0.16, lx, stiltY / 2, z));
@@ -358,23 +339,77 @@ export function createCity(canvas, opts = {}) {
       const tops = new Map(), floors = new Map();
       let ttop = stiltY;
       for (const id of t.ids) {
-        const c = layout.cells.get(id); if (!c) continue;
+        const c = layout.cells.get(id); if (!c || c.fold) continue;
         const k = c.stack || 0, e = tops.get(k) || { y: 0, a: Infinity, b: -Infinity }, cy = -c.y * S;
         if (cy >= e.y - 0.01) { if (cy > e.y + 0.01) { e.a = Infinity; e.b = -Infinity; } e.y = cy; e.a = Math.min(e.a, c.x * S - tcx); e.b = Math.max(e.b, (c.x + c.w) * S - tcx); }
         tops.set(k, e); ttop = Math.max(ttop, cy);
         const fy = -(c.y + c.h) * S; if (!floors.has(fy)) floors.set(fy, []); floors.get(fy).push(id);
       }
       slot.top = ttop + 1.6;
-      for (const bk of t.blocks || []) {
-        // a folded storey: V is brick, X is stone, L and C are copper, each banded in brass and marked with its numeral
-        const bw = bk.w * S + 0.2, bh = bk.h * S, bx = (bk.x + bk.w / 2) * S - tcx, by = -(bk.y + bk.h) * S;
-        const mat = bk.sym === 'V' ? MAT.brick : bk.sym === 'X' ? MAT.stone : MAT.copper;
-        add(box(mat, bw, bh - 0.06, DEPTH + 0.1, bx, by + bh / 2, 0));
-        for (const yy of [0.05, bh - 0.08]) add(box(MAT.brass, bw + 0.12, 0.09, DEPTH + 0.22, bx, by + yy, 0));
-        const wn = Math.max(4, Math.round(bw / 0.6));
-        for (let k = 0; k < wn; k++) if (Math.abs((k + 0.5) / wn - 0.5) > 0.3 && (bk.sym !== 'V' || k % 2 === 0)) add(box(windowMat, 0.2, bh * 0.36, 0.05, bx - bw / 2 + (bw * (k + 0.5)) / wn, by + bh * 0.52, DEPTH / 2 + 0.07));
-        const plate = makeLabel({ h: bh * 0.56, style: 'brass', max: 20, minPx: 17 });
-        plate.userData.set(bk.sym + '  ' + bk.rows + ' floors'); plate.position.set(bx, by + bh / 2, DEPTH / 2 + 0.16); add(plate);
+      if (t.body) {
+        // The great house. Three tiers of dressed stone, each a little narrower and shallower than the one below, all
+        // flush with the rooms in front so the lift and the pole still run up the face. A row of lit windows for
+        // every floor inside, turrets at the corners, a great clock, a portico, stacks at the back, and a spire
+        // behind the rooms that tops the whole thing.
+        const RH = U.h * S, yT = stiltY + t.body.levels * RH, F = DEPTH / 2, bg = new THREE.Group();
+        const b = (o) => { bg.add(o); return o; };
+        const cap = (x, y, z, r, k) => {
+          if (k % 2) { b(mesh(GEO.cone, k % 4 === 1 ? CIV.slate : CIV.terracotta, r * 2.5, r * 2.9, r * 2.5, x, y + r * 1.45, z)); b(mesh(GEO.cyl, CIV.gold, 0.06, 0.9, 0.06, x, y + r * 2.9 + 0.3, z)); b(mesh(GEO.sphere, CIV.gold, 0.22, 0.22, 0.22, x, y + r * 2.9 + 0.75, z)); }
+          else { b(mesh(domeGeo, k % 4 ? CIV.verdigris : CIV.gold, r * 2.3, r * 2.9, r * 2.3, x, y, z)); b(mesh(GEO.cyl, CIV.gold, 0.06, 0.9, 0.06, x, y + r * 1.45 + 0.35, z)); b(mesh(GEO.sphere, CIV.gold, 0.22, 0.22, 0.22, x, y + r * 1.45 + 0.8, z)); }
+        };
+        const tiers = [[3.0, 7.6, 0.4, CIV.sand], [2.1, 4.8, 0.74, CIV.cream], [1.3, 1.9, 1, CIV.sand]];   // width (of the hall), depth past the rooms, top (share of the body), stone
+        let y0 = 0, turretN = 0;
+        tiers.forEach(([kw, back, kt, stone], ti) => {
+          const w = tw * kw, y1 = yT * kt, h = y1 - y0, dz = DEPTH + back, cz = F - dz / 2, zb = F - dz;
+          b(box(stone, w, h, dz, 0, y0 + h / 2, cz));
+          b(box(CIV.trim, w + 0.36, 0.28, dz + 0.36, 0, y1 - 0.14, cz - 0.18)); b(box(CIV.trim, w + 0.2, 0.14, dz + 0.2, 0, y1 - 0.5, cz - 0.1));
+          if (!ti) b(box(CIV.umber, w + 0.3, 0.7, dz + 0.3, 0, 0.35, cz - 0.15));
+          const rows = Math.max(1, Math.round(h / RH)), cols = Math.max(5, Math.round(w / 1.15)), sc = Math.max(3, Math.round(dz / 1.25)), wh = (h / rows) * 0.5;
+          for (let j = 0; j < rows; j++) {
+            const wy = y0 + (h * (j + 0.52)) / rows;
+            for (let i = 0; i < cols; i++) {
+              const wx = -w / 2 + (w * (i + 0.5)) / cols;
+              if ((ti === 1 && Math.abs(wx) < 2.2) || (ti === 0 && j === 0 && Math.abs(wx) < 2.1)) continue;         // the clock and the door have that wall
+              b(box(windowMat, 0.4, wh, 0.06, wx, wy, F + 0.03)); b(box(CIV.trim, 0.56, 0.1, 0.12, wx, wy - wh / 2 - 0.08, F + 0.05)); b(mesh(GEO.cyl, CIV.trim, 0.56, 0.1, 0.56, wx, wy + wh / 2, F - 0.01)).rotation.x = Math.PI / 2;
+            }
+            for (const sx of [-1, 1]) for (let i = 0; i < sc; i++) b(box(windowMat, 0.06, wh, 0.4, sx * (w / 2 + 0.03), wy, zb + (dz * (i + 0.5)) / sc));
+          }
+          for (let i = 0; i <= cols; i += 2) b(box(CIV.trim, 0.16, h - 0.7, 0.1, -w / 2 + (w * i) / cols, y0 + h / 2 - 0.1, F + 0.04));   // pilasters
+          // turrets: at every corner of the two lower tiers, at the back corners of the top one (the lift has the front)
+          for (const sx of [-1, 1]) for (const rear of ti === 2 ? [1] : [0, 1]) {
+            const r = 0.85 - ti * 0.12, tx = sx * (w / 2 - 0.1), tz = rear ? zb + 0.1 : F - 0.15, th = h + 1.5 + (rear ? 0.8 : 0) + ti * 0.9;
+            b(mesh(octGeo, stone, r * 2, th, r * 2, tx, y0 + th / 2, tz)); b(mesh(octGeo, CIV.trim, r * 2 + 0.26, 0.2, r * 2 + 0.26, tx, y0 + th, tz)); b(mesh(octGeo, CIV.trim, r * 2 + 0.2, 0.14, r * 2 + 0.2, tx, y1 - 0.2, tz));
+            for (let j = 0; j < Math.max(1, Math.floor(th / 2.2)); j++) b(box(windowMat, 0.26, 0.7, 0.06, tx, y0 + 1.4 + j * 2.2, tz + (rear ? -1 : 1) * (r * 0.93)));
+            cap(tx, y0 + th + 0.1, tz, r, turretN++ + (sx > 0 ? 1 : 0) * 0);
+          }
+          // on the shoulders left by the tier above: a domed pavilion each side, and a brass rail along the edge
+          if (ti < 2) { const nw = tw * tiers[ti + 1][0], sh = (w - nw) / 2; for (const sx of [-1, 1]) { const px = sx * (nw / 2 + sh / 2 - 0.2); b(mesh(octGeo, tiers[ti + 1][3], 1.3, 1.5, 1.3, px, y1 + 0.75, F - 1.3)); for (let k = 0; k < 4; k++) b(box(windowMat, 0.22, 0.7, 0.22, px + Math.cos(k * 1.571 + 0.785) * 0.52, y1 + 0.8, F - 1.3 + Math.sin(k * 1.571 + 0.785) * 0.52)); cap(px, y1 + 1.5, F - 1.3, 0.62, ti * 2); b(box(MAT.brass, sh - 0.2, 0.06, 0.06, px + sx * 0.2, y1 + 0.55, F - 0.06)); for (let k = 0; k <= 4; k++) b(box(MAT.brass, 0.05, 0.55, 0.05, px + sx * 0.2 - (sh - 0.2) / 2 + ((sh - 0.2) * k) / 4, y1 + 0.28, F - 0.06)); } }
+          y0 = y1;
+        });
+        for (const sx of [-1, 1]) { const wx = sx * tw * 1.14, wy = yT * 0.4, ww = tw * 0.5; b(box(CIV.cream, ww, 2.2, 3.6, wx, wy + 1.1, F - 2.6)); b(mesh(mansGeo, CIV.slate, ww + 0.3, 1.5, 3.9, wx, wy + 2.2 + 0.75, F - 2.6)); for (let k = 0; k < 3; k++) { b(box(windowMat, 0.4, 1, 0.06, wx - ww / 2 + (ww * (k + 0.5)) / 3, wy + 1.15, F - 0.78)); b(box(windowMat, 0.34, 0.5, 0.2, wx - ww / 2 + (ww * (k + 0.5)) / 3, wy + 2.9, F - 1.05)); } }
+        // the portico: columns, a pediment and the great door
+        b(box(MAT.woodDark, 1.7, 2.5, 0.1, 0, 1.25, F + 0.05)); b(mesh(GEO.cyl, MAT.woodDark, 1.7, 0.1, 1.7, 0, 2.5, F + 0.05)).rotation.x = Math.PI / 2; b(box(windowMat, 0.06, 2.4, 0.12, 0, 1.2, F + 0.09));
+        for (const dx of [-1.9, -1.25, 1.25, 1.9]) { b(mesh(GEO.cyl, CIV.trim, 0.34, 3.3, 0.34, dx, 1.65, F + 0.75)); b(box(CIV.trim, 0.5, 0.2, 0.5, dx, 0.1, F + 0.75)); }
+        b(box(CIV.trim, 4.6, 0.3, 1.1, 0, 3.45, F + 0.5)); b(mesh(roofGeo, CIV.trim, 4.6, 1.1 / 0.75, 1.1 / 0.866, 0, 3.6 + 0.37, F + 0.5));
+        // the great clock on the middle tier
+        { const cy = yT * 0.57, cr = Math.min(1.75, yT * 0.14);
+          b(mesh(GEO.cyl, CIV.clock, cr * 2, 0.08, cr * 2, 0, cy, F + 0.1)).rotation.x = Math.PI / 2; b(mesh(GEO.torus, CIV.gold, cr * 2.12, cr * 2.12, 2.2, 0, cy, F + 0.12)); b(mesh(GEO.torus, MAT.brass, cr * 2.6, cr * 2.6, 1.6, 0, cy, F + 0.06));
+          for (let k = 0; k < 12; k++) b(box(MAT.darkIron, 0.07, cr * 0.16, 0.04, Math.sin(k * 0.5236) * cr * 0.84, cy + Math.cos(k * 0.5236) * cr * 0.84, F + 0.16)).rotation.z = -k * 0.5236;
+          const hh = b(box(MAT.darkIron, 0.1, cr * 0.5, 0.05, 0.0, cy, F + 0.18)); hh.geometry = hh.geometry.clone().translate(0, 0.5, 0); hh.rotation.z = -1.0;
+          const mh = b(box(MAT.darkIron, 0.07, cr * 0.78, 0.05, 0.0, cy, F + 0.2)); mh.geometry = mh.geometry.clone().translate(0, 0.5, 0); mh.rotation.z = 0.9; }
+        // the spire behind the rooms: a keep that stands taller than everything on the lot
+        { const sw = tw * 0.52, sz = -F - 0.85, sTop = ttop + 3.4, sh = 5.2;
+          b(box(CIV.cream, sw, sTop - yT, 1.5, 0, (sTop + yT) / 2, sz)); b(box(CIV.trim, sw + 0.4, 0.26, 1.9, 0, sTop, sz));
+          for (let yy = yT + 1.2; yy < sTop - 1; yy += 2) for (const dx of [-sw * 0.28, sw * 0.28]) b(box(windowMat, 0.34, 0.9, 0.06, dx, yy, sz + 0.77));
+          b(mesh(GEO.cyl, CIV.clock, 1.7, 0.08, 1.7, 0, sTop - 1.3, sz + 0.78)).rotation.x = Math.PI / 2; b(mesh(GEO.torus, CIV.gold, 1.82, 1.82, 1.8, 0, sTop - 1.3, sz + 0.8));
+          b(mesh(pyrGeo, CIV.slate, sw + 0.5, sh, 2, 0, sTop + 0.13 + sh / 2, sz)); b(mesh(GEO.cyl, CIV.gold, 0.08, 1.6, 0.08, 0, sTop + sh + 0.6, sz)); b(mesh(GEO.sphere, CIV.gold, 0.36, 0.36, 0.36, 0, sTop + sh + 1.4, sz));
+          for (const dx of [-1, 1]) { b(mesh(octGeo, CIV.cream, 0.8, 1.4, 0.8, dx * (sw / 2), sTop + 0.7, sz)); b(mesh(GEO.cone, CIV.verdigris, 1.05, 1.6, 1.05, dx * (sw / 2), sTop + 2.2, sz)); } }
+        // copper mains up the face of the lowest tier, and round the corners
+        for (const sx of [-1, 1]) b(pipeRun([[sx * (tw * 1.5 - 1.5), 0.1, F + 0.2], [sx * (tw * 1.5 - 1.5), yT * 0.4 + 0.6, F + 0.2], [sx * (tw * 1.05 - 1.1), yT * 0.4 + 0.6, F + 0.2], [sx * (tw * 1.05 - 1.1), yT * 0.74 + 0.4, F + 0.2]], 0.09));
+        fuse(bg); add(bg);
+        // the stacks at the back smoke when the house is at work, and a great gear turns behind the clock
+        for (const sx of [-1, 1]) { const st = add(mesh(GEO.cyl, MAT.brick, 0.8, yT * 0.4 + 4.5, 0.8, sx * tw * 1.15, (yT * 0.4 + 4.5) / 2, F - DEPTH - 6.4)); st.userData.chimney = t.id; add(mesh(GEO.cyl, MAT.brass, 0.92, 0.2, 0.92, sx * tw * 1.15, yT * 0.4 + 4, F - DEPTH - 6.4)); }
+        const big = gear(Math.min(1.75, yT * 0.14) * 1.5, MAT.brass); big.position.set(0, yT * 0.57, F + 0.02); big.userData.gear = { ids: t.ids.filter((id) => { const c = layout.cells.get(id); return c && !c.fold; }), k: 0.12 }; add(big);
       }
       for (const e of tops.values()) {
         const rw = e.b - e.a + 0.5, rc = (e.a + e.b) / 2, rh = 1.05;
@@ -388,7 +423,7 @@ export function createCity(canvas, opts = {}) {
       }
       const root = data.rooms.find((r) => r.id === t.id);
       const board = makeLabel({ h: 0.62, style: 'brass', max: 26, minPx: 17 }); board.userData.set(root ? labelFor(root, data.hide, data.aliases) : t.name || '');
-      board.position.set(0, stiltY * 0.5, DEPTH / 2 + 0.35); add(board);
+      board.position.set(0, t.body ? 4.75 : stiltY * 0.5, DEPTH / 2 + (t.body ? 1.1 : 0.35)); add(board);
       const lp = tw / 2 + 1.5;
       if (models && models.lamp) { const hh = fitModel(models.lamp, MODEL_FIT.lamp); hh.position.set(lp, 0, DEPTH / 2 + 1.4); add(hh); add(mesh(GEO.sphere, glow('#ffc66b', 1.7), 0.13, 0.16, 0.13, lp, hh.userData.size.y * (MODEL_FIT.lamp.flame || 0.86), DEPTH / 2 + 1.4)); }
       else { add(mesh(GEO.cyl, MAT.darkIron, 0.07, 2.1, 0.07, lp, 1.05, DEPTH / 2 + 1.4)); add(mesh(GEO.sphere, glow('#ffc66b', 1.5), 0.26, 0.3, 0.26, lp, 2.2, DEPTH / 2 + 1.4)); }
@@ -422,7 +457,7 @@ export function createCity(canvas, opts = {}) {
       slot.rx = -tw / 2 - 0.3;
       slot.linkY = MAINY - lift; slot.linkZ = ZM;
       // the whole tower answers a click, so a tap from far away flies to it
-      slot.hit = box(new THREE.MeshBasicMaterial({ visible: false }), tw + 2, ttop + 1.6, DEPTH + 1, 0, (ttop + 1.6) / 2, 0); slot.hit.userData.towerId = it.id; g.add(slot.hit);
+      slot.hit = box(new THREE.MeshBasicMaterial({ visible: false }), t.body ? tw * 3.0 + 1 : tw + 2, ttop + 1.6, DEPTH + 1, 0, (ttop + 1.6) / 2, 0); slot.hit.userData.towerId = it.id; g.add(slot.hit);
       add(pipeRun([[slot.rx, Math.max(ttop - 0.3, slot.linkY + 0.5), ZP], [slot.rx, slot.linkY, ZP], [slot.rx, slot.linkY, slot.linkZ]], 0.085));
       shadows(g);
     }
@@ -734,7 +769,7 @@ export function createCity(canvas, opts = {}) {
     let frontN = 0;
     for (const t of towers) if (live.has(t.id)) { m.set(t.id, 0); frontN++; }
     for (let i = towers.length - 1; i >= 0; i--) if (!m.has(towers[i].id)) { m.set(towers[i].id, frontN < 3 ? 0 : 1); frontN++; }
-    if (towers.length > 3) for (const t of towers) if (t.rank) m.set(t.id, 1 + t.rank);   // a mansion stands behind the towers, an estate behind the mansions
+    for (const t of towers) if (t.rank) m.set(t.id, 1 + t.rank);   // a great house stands behind everything else
     return m;
   }
 
@@ -790,7 +825,7 @@ export function createCity(canvas, opts = {}) {
     data = { ...data, ...d };
     const wc = data.clusters.filter((c) => c.key !== 'orphan');
     works.update(wc, data.hide, now / 1000, 0, smoke, false);
-    const key = [...data.layout.cells.values()].map((c) => c.id + ':' + c.x + ':' + c.y + (c.fold || '')).join('|') + '#' + wc.map((c) => c.bots.length).join(',') + (art.rooms ? 'a' : '') + (data.hide ? 'h' : '') + '@' + (() => { const m = rowsFor(data.layout.towers); return data.layout.towers.map((t) => m.get(t.id)).join(''); })();
+    const key = [...data.layout.cells.values()].map((c) => c.id + ':' + c.x + ':' + c.y + (c.fold ? 'f' : '')).join('|') + '#' + wc.map((c) => c.bots.length).join(',') + (art.rooms ? 'a' : '') + (data.hide ? 'h' : '') + '@' + (() => { const m = rowsFor(data.layout.towers); return data.layout.towers.map((t) => m.get(t.id)).join(''); })();
     if (key !== layoutKey) { layoutKey = key; rebuild(); }
     for (const k of Object.keys(stations)) stations[k].setCount((data.counts && data.counts[k]) || 0);
   }

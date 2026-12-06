@@ -271,46 +271,35 @@ function sessions(n, endedN, project = 'big') {
   return out;
 }
 
-test('fold: romanBlocks spells a count of floors in C, L, X and V', () => {
-  assert.deepEqual(M.romanBlocks(5).map((b) => b.sym), ['V']);
-  assert.deepEqual(M.romanBlocks(45).map((b) => b.sym).join(''), 'XXXXV');
-  assert.deepEqual(M.romanBlocks(165).map((b) => b.sym).join(''), 'CLXV');
-  assert.deepEqual(M.romanBlocks(4), []);
-});
-
 test('fold: a tower that fits one stack is left alone, finished or not', () => {
-  const lay = M.layoutTowers(sessions(9, 9));
-  assert.equal(lay.towers[0].folded, 0);
-  assert.equal(lay.towers[0].blocks.length, 0);
-  assert.equal(lay.towers[0].rank, 0);
-});
-
-test('fold: only as many fives as it takes to get back into one stack, oldest first', () => {
-  const rooms = sessions(12, 11);
-  const t = M.layoutTowers(rooms).towers[0];
-  assert.equal(t.folded, 5);                                   // V + 7 floors = 8, fits
-  assert.deepEqual(t.blocks.map((b) => b.sym), ['V']);
-  assert.equal(t.stacks.length, 1);
+  const t = M.layoutTowers(sessions(9, 9)).towers[0];
+  assert.equal(t.folded, 0);
+  assert.equal(t.body, null);
   assert.equal(t.rank, 0);
-  const lay = M.layoutTowers(rooms);
-  assert.equal(lay.cells.get('sess:big0').fold, 'V');           // the oldest five are in the storey
-  assert.equal(lay.cells.get('sess:big4').fold, 'V');
-  assert.equal(lay.cells.get('sess:big5').fold, undefined);     // the sixth keeps its own room
-  assert.equal(lay.cells.get('sess:big11').fold, undefined);    // and so does the one still at work
-  assert.equal(lay.cells.get('sess:big0').floor, 0);            // the storey is at the bottom
-  assert.equal(lay.cells.get('sess:big5').floor, 1);
 });
 
-test('fold: ten finished floors make an X and a mansion, fifty an L and an estate', () => {
-  const m = M.layoutTowers(sessions(21, 20)).towers[0];
-  assert.ok(m.blocks.some((b) => b.sym === 'X'));
-  assert.equal(m.rank, 1);
-  assert.equal(m.stacks.length, 1);
-  const e = M.layoutTowers(sessions(52, 51)).towers[0];
-  assert.deepEqual(e.blocks.map((b) => b.sym), ['L']);
-  assert.equal(e.rank, 2);
-  assert.equal(e.stacks.length, 1);
-  assert.equal(e.ids.length, 52);                               // every room is still counted
+test('fold: past one stack it is a great house: finished floors in the body, the newest few on top', () => {
+  const rooms = sessions(21, 20), lay = M.layoutTowers(rooms), t = lay.towers[0];
+  assert.equal(t.folded, 16);                                   // 21 floors, 5 kept (1 at work + the 4 newest finished)
+  assert.equal(t.body.rows, 16);
+  assert.equal(t.body.ids.length, 16);
+  assert.equal(t.rank, 1);
+  assert.equal(t.stacks.length, 1);                             // one stack, however tall
+  assert.equal(lay.cells.get('sess:big0').fold, true);          // the oldest is in the body
+  assert.equal(lay.cells.get('sess:big15').fold, true);
+  assert.equal(lay.cells.get('sess:big16').fold, undefined);    // the newest finished keep their rooms
+  assert.equal(lay.cells.get('sess:big20').fold, undefined);    // and so does the one still at work
+  assert.equal(lay.cells.get('sess:big16').floor, t.body.levels);   // the rooms stand on the body
+  assert.equal(lay.cells.get('sess:big16').y + M.U.h, t.body.y);
+  assert.equal(t.ids.length, 21);                               // every room is still counted
+});
+
+test('fold: the body grows with what it holds, and fifty floors make the grandest kind', () => {
+  assert.equal(M.bodyLevels(0), 0);
+  assert.ok(M.bodyLevels(16) < M.bodyLevels(46));
+  assert.ok(M.bodyLevels(46) < M.bodyLevels(200));
+  assert.equal(M.bodyLevels(200), M.bodyLevels(500));           // and stops somewhere
+  assert.equal(M.layoutTowers(sessions(60, 59)).towers[0].rank, 2);
 });
 
 test('fold: floors with someone still at work are never folded, and fold:false leaves all as rooms', () => {
@@ -320,5 +309,5 @@ test('fold: floors with someone still at work are never folded, and fold:false l
   const off = M.layoutTowers(sessions(30, 30), { fold: false }).towers[0];
   assert.equal(off.folded, 0);
   const lay = M.layoutTowers(sessions(30, 30));
-  assert.equal(overlaps([...new Map([...lay.cells.values()].map((c) => [c.x + ':' + c.y, c])).values()]), 0);   // storeys and rooms never share a place
+  assert.equal(overlaps([...new Map([...lay.cells.values()].map((c) => [c.x + ':' + c.y, c])).values()]), 0);   // the body and the rooms never share a place
 });
