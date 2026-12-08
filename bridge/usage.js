@@ -470,7 +470,19 @@ async function build() {
 // shell and warms the cache. In practice this is called repeatedly (polling),
 // so callers get real data within one TTL window. If you prefer a guaranteed
 // fresh first response, await summaryAsync() instead.
-let _building = false;
+// One scan at a time. A scan of every transcript takes tens of seconds, and
+// callers arrive more often than that (the 30s burn sampler, the panels). Each
+// used to start its own scan once the cache was stale, so scans piled up and
+// none finished. Now every caller waits on the same one.
+let _inflight = null;
+function refresh() {
+  if (!_inflight) {
+    _inflight = build()
+      .then((res) => { _cache = res; _cacheAt = Date.now(); return res; })
+      .finally(() => { _inflight = null; });
+  }
+  return _inflight;
+}
 
 function emptyShape() {
   const byDay = [];
@@ -499,9 +511,7 @@ function emptyShape() {
 async function summaryAsync() {
   const now = Date.now();
   if (_cache && now - _cacheAt < TTL_MS) return _cache;
-  _cache = await build();
-  _cacheAt = Date.now();
-  return _cache;
+  return refresh();
 }
 
 // Synchronous-facing API expected by the route (sendJson(res, 200, usage.summary())).
@@ -511,18 +521,7 @@ function summary() {
   const now = Date.now();
   if (_cache && now - _cacheAt < TTL_MS) return _cache;
 
-  if (!_building) {
-    _building = true;
-    build()
-      .then((res) => {
-        _cache = res;
-        _cacheAt = Date.now();
-      })
-      .catch(() => {})
-      .finally(() => {
-        _building = false;
-      });
-  }
+  refresh().catch(() => {});
 
   return _cache || emptyShape();
 }

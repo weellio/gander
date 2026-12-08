@@ -5,6 +5,7 @@ Gander uses calendar versions: `v<year>.<month>` for a monthly release, `v<year>
 ## Unreleased
 
 ### Fixed
+- **One transcript scan at a time**: the cost scan reads every transcript and takes tens of seconds. Each caller used to start its own scan once the last result was a minute old, so on a machine with many sessions the scans piled up and cost figures stopped updating. Every caller now waits on the same scan.
 - **Cache writes are priced by their lifetime**: a 1-hour cache write costs 2x the input rate, not the 1.25x of a 5-minute write. Gander priced every write at 1.25x, so estimated spend ran low for sessions on a 1-hour cache, which is most of them. The session, project, day, sub-agent and replay figures now read the split from the transcript. A custom price can set `cacheWrite1h`; left out, it is 2x input. Sessions with the terminal mod already showed the engine's own cost and do not change.
 
 ### Added
