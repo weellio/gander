@@ -15,6 +15,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadCityModels, MODEL_FIT } from './models.js';
 import { THREE, S, DEPTH, MAT, GEO, TEX, dressMaterials, paintMaterials, paintMetals, mesh, box, rod, glow, makeLabel, makeParticles, makePath, pipeRun, beam, fuse, flywheel, gear, gearTeeth, reliefFromPaint, fitModel, modelWheel, shadows, clamp, lerp, damp } from './kit.js';
@@ -58,6 +59,19 @@ export function createCity(canvas, opts = {}) {
   if (!overlay) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
+    // One pixel that is not a number (a glint the lighting maths cannot finish)
+    // is enough to turn the whole frame black: the glow pass blurs it across
+    // every pixel. So before the glow, any such pixel becomes plain black and
+    // nothing is brighter than the glow can hold.
+    composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: [
+        'uniform sampler2D tDiffuse; varying vec2 vUv;',
+        'float safe(float x) { return (x >= 0.0) ? min(x, 64.0) : 0.0; }',   // a comparison with not-a-number is false
+        'void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = vec4(safe(c.r), safe(c.g), safe(c.b), (c.a >= 0.0) ? min(c.a, 1.0) : 1.0); }',
+      ].join('\n'),
+    }));
     bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.6, 1.0);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
