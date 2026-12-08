@@ -1,7 +1,8 @@
 <script>
   import { onMount } from 'svelte';
   import { STATE_COLORS, STATE_LABEL } from './states.js';
-  import { costAlerts } from './stores.js';
+  import { costAlerts, nowTick } from './stores.js';
+  import { cacheView } from './cache-view.js';
   import { readFile, downscale } from './img.js';
   import MicButton from './MicButton.svelte';
   import TranscriptPanel from './TranscriptPanel.svelte';
@@ -31,6 +32,9 @@
   let ctxPct = $derived(feed && feed.ctxPct !== null ? feed.ctxPct : (cost && typeof cost.ctxPct === 'number' ? cost.ctxPct : null));
   let parked = $derived(agent && ['idle', 'done', 'awaiting'].includes(agent.state));
   let compactReady = $derived(ctxPct !== null && ctxPct >= 0.7 && parked);
+  let cv = $derived(cacheView(agent && agent.cache, $nowTick));
+  // a parked session about to go cold: compacting now is cheap, later it is not
+  let coldSoon = $derived(!!cv && cv.soon && agent && ['idle', 'done'].includes(agent.state));
   // OpenAI Codex session (CLI / Codex Desktop) — watched via its rollout logs, so
   // like Claude Desktop it's view-only: no reply/stop/sendkeys channel into Codex.
   let codex = $derived(!!(agent && agent.tool === 'codex'));
@@ -416,6 +420,16 @@
               <div class="bar"><div class="fill" style="width:{Math.round(ctxPct * 100)}%;background:{ctxColor(ctxPct)}"></div></div>
             </div>
           {/if}
+          {#if cv}
+            <div class="ctx">
+              <div class="ctx-top">
+                <span>Prompt cache</span>
+                <span class="mono" style="color:{cv.cold ? '#06B6D4' : cv.soon ? '#F59E0B' : 'inherit'}">{cv.cold ? '🧊 cold' : '🔥 warm for ' + cv.mins + ' min'}</span>
+              </div>
+              <div class="bar"><div class="fill" style="width:{Math.round(cv.warmth * 100)}%;background:{cv.soon ? '#F59E0B' : '#F97316'}"></div></div>
+              <div class="dim2 fill-note">{cv.detail}</div>
+            </div>
+          {/if}
           {#if !fill && fillReading}<div class="dim2 fill-note">Reading this session to see what fills its context…</div>{/if}
           {#if fill}
             <div class="fill-box">
@@ -442,6 +456,12 @@
         </div>
       {/if}
 
+      {#if coldSoon && !compactReady && agent.cwd}
+        <div class="compact-cta">
+          <div class="cc-txt"><b>Cache goes cold in {cv.mins} min.</b> Compact now while the chat is still cached. The next prompt then re-caches a short summary, not the whole chat.</div>
+          <button class="cc-btn" onclick={compactNow} title="Types /compact into this session's window">🗜 Compact now</button>
+        </div>
+      {/if}
       {#if compactReady && agent.cwd}
         <div class="compact-cta">
           <div class="cc-txt"><b>Good moment to compact.</b> This session is parked at {pct(ctxPct)} context — compacting now summarizes the conversation and frees tokens (cuts the cache-read you pay every later turn) before the next task.</div>

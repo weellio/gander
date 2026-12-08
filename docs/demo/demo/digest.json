@@ -6,7 +6,13 @@
   "tokens": 29400000,
   "sessions": 23,
   "commits": 17,
-  "projects": 4
+  "projects": 4,
+  "coldWakes": {
+   "count": 6,
+   "tokens": 1420000,
+   "costUSD": 7.1,
+   "share": 0.116
+  }
  },
  "byDay": [
   {

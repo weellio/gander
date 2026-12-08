@@ -44,6 +44,10 @@ async function build(opts = {}, deps = {}) {
   const daysInRange = (u.byDay || []).slice(-days);
   const costUSD = daysInRange.reduce((s, d) => s + (d.costUSD || 0), 0);
   const tokens = daysInRange.reduce((s, d) => s + (d.tokens || 0), 0);
+  // Cold wakes: prompts sent after the prompt cache expired, which re-cached the
+  // whole conversation. `share` is their part of the range's spend.
+  const cold = require('./cache.js').wakeTotals(daysInRange, days);
+  const coldWakes = { count: cold.count, tokens: cold.tokens, costUSD: cold.costUSD, share: costUSD > 0 ? cold.costUSD / costUSD : 0 };
 
   // 2) sessions in range, grouped by project (recent prompts = "what was worked on")
   const sess = (await sessionsList()) || [];
@@ -83,7 +87,7 @@ async function build(opts = {}, deps = {}) {
 
   return {
     days, generatedAt: new Date(now).toISOString(),
-    totals: { costUSD, tokens, sessions: sessionCount, commits: commitTotal, projects: projects.length },
+    totals: { costUSD, tokens, sessions: sessionCount, commits: commitTotal, projects: projects.length, coldWakes },
     byDay: daysInRange,
     projects,
   };
@@ -95,6 +99,8 @@ function toMarkdown(d) {
   const tok = (x) => x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : Math.round(x / 1000) + 'k';
   let out = `# Ship digest — last ${d.days} day${d.days === 1 ? '' : 's'}\n\n`;
   out += `**${d.totals.sessions}** sessions across **${d.totals.projects}** projects · **${d.totals.commits}** commits · ~${money(d.totals.costUSD)} (${tok(d.totals.tokens)} tokens)\n\n`;
+  const cw = d.totals.coldWakes;
+  if (cw && cw.count) out += `Cold wakes: **${cw.count}** prompt${cw.count === 1 ? '' : 's'} sent after the cache expired re-cached ${tok(cw.tokens)} tokens, ~${money(cw.costUSD)} (${Math.round(cw.share * 100)}% of the spend)\n\n`;
   for (const p of d.projects) {
     out += `## ${p.project}\n`;
     out += `${p.sessions} session${p.sessions === 1 ? '' : 's'}${p.commits ? ` · ${p.commits} commit${p.commits === 1 ? '' : 's'}` : ''}\n`;

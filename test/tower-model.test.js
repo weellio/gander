@@ -119,6 +119,7 @@ test('liveRooms: the live agent wins over the log, a logged room with no agent h
   assert.equal(by['sess:a'].line, 'Edit a.js');
   assert.equal(M.liveRooms(day, [{ id: 'sess:a', root: true, state: 'coding', logLines: ['Bash npm run build'] }], T0)[0].state, 'running', 'the newest log line refines the state');
   assert.equal(by['sess:a'].ctxPct, 0.4);
+  assert.equal(by['sess:a'].cache, null);   // no cache state yet: the boiler stays dark
   assert.ok(by['agent:gone'].ended && by['agent:gone'].state === 'done');
   assert.ok(by['agent:new'].live && by['agent:new'].needsYou);
 });

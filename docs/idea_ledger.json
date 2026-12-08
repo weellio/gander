@@ -88,5 +88,104 @@
     "date_added": "2026-11-29",
     "status": "rejected",
     "applied_where": "The bridge must be instant, free and exact. A model in that path would be slow, cost money and make mistakes."
+  },
+  {
+    "id": "muthur-01",
+    "idea": "Price cache writes by their TTL: a 1-hour write costs 2x the input rate, a 5-minute write 1.25x. The transcript splits them in usage.cache_creation (ephemeral_1h_input_tokens, ephemeral_5m_input_tokens).",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "adopted",
+    "applied_where": "bridge/cache.js splits a cache write by lifetime; bridge/usage.js, subagents.js and replay.js price the 1-hour part at 2x input. A custom price can set cacheWrite1h."
+  },
+  {
+    "id": "muthur-02",
+    "idea": "Cold-cache warning: after about an hour idle the prompt cache expires, and the next prompt re-caches the whole conversation at the write rate. Show the price before the prompt is sent, beside the price of a fresh session.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "adopted",
+    "applied_where": "Built further than the source: a countdown before the cache goes cold (tile chip, session window bar, needs-you bell, a boiler by each hall in the Tower), the price as a share of the 5-hour plan window, a Cost to wake table across sessions in Usage / cost, and a weekly total in the Ship digest. bridge/cache.js, web/src/lib/cache-view.js."
+  },
+  {
+    "id": "muthur-03",
+    "idea": "Read the fast-mode flag (usage.speed) and bill those responses at the fast rate, which is double.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "later",
+    "applied_where": "bridge/usage.js does not read usage.speed. Small change inside costOf. Not built."
+  },
+  {
+    "id": "muthur-04",
+    "idea": "Keep a hand-kept price table per exact model id, with a date on it, instead of one rate per model family.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "later",
+    "applied_where": "bridge/usage.js has one rate each for opus, sonnet, haiku and fable. Their table lists different rates per Opus and Sonnet version. Their figures are not verified here; check against the official price list before changing anything."
+  },
+  {
+    "id": "muthur-05",
+    "idea": "Count one API response once: the transcript writes one record per content block, each with the whole usage, so de-duplicate by message id.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "already have",
+    "applied_where": "bridge/usage.js de-duplicates by requestId or message id; bridge/ctxbreak.js keeps the latest line per message id."
+  },
+  {
+    "id": "muthur-06",
+    "idea": "Count sub-agent spend from the separate files under <session>/subagents/, or delegating sessions look cheap.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "already have",
+    "applied_where": "bridge/usage.js walks the subagents folders; bridge/subagents.js builds the roster and scorecard from them."
+  },
+  {
+    "id": "muthur-07",
+    "idea": "A sub-agent record carries only the output count the stream started with, so its output cost is a floor unless a later event supplies the final count.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "later",
+    "applied_where": "Not handled in bridge/subagents.js. Sub-agent output cost may read low without the terminal mod. Worth a check against the mod's exact figures before any change."
+  },
+  {
+    "id": "muthur-08",
+    "idea": "Context budget in dollars: warn when a handoff to a fresh session would save a set amount over the next 100k tokens, not at a fixed fill percent.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "adopted",
+    "applied_where": "The cold-cache marks carry the price of the next prompt. The fill-percent Compact nudge is unchanged; a second nudge appears when a parked session is about to go cold."
+  },
+  {
+    "id": "muthur-09",
+    "idea": "Cache keepalive: wake an idle session shortly before its 1-hour cache expires so the cache stays warm.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "rejected",
+    "applied_where": "Each wake spends plan usage on a session nobody may come back to. Gander does the opposite: an optional Compact before cold (coldCompact, off by default) shrinks the chat once while it is still cached."
+  },
+  {
+    "id": "muthur-10",
+    "idea": "A per-branch cost ledger committed to git, with a display copy in each pull request.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "rejected",
+    "applied_where": "Gander already shows cost per session and per project from the transcripts. A git ledger suits a team reviewing pull requests, not a solo dashboard."
+  },
+  {
+    "id": "muthur-11",
+    "idea": "Plan as a file whose name is the approval gate, published as a draft pull request, then a /go line to start the build.",
+    "source_title": "vzakharov/muthur (GitHub repo, MIT-0)",
+    "source_url": "https://github.com/vzakharov/muthur/tree/main",
+    "date_added": "2026-12-07",
+    "status": "rejected",
+    "applied_where": "Built for remote web sessions and pull-request review. Outside what Gander does. Native Windows is not supported by their shell scripts either."
   }
 ]

@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const cacheMath = require('./cache');   // cache-write prices by lifetime
 
 const PROJECTS = () => process.env.GANDER_PROJECTS_DIR || path.join(os.homedir(), '.claude', 'projects');
 
@@ -109,11 +110,13 @@ function foldLine(s, line, end) {
       output: Number(u.output_tokens) || 0,
       cacheWrite: Number(u.cache_creation_input_tokens) || 0,
       cacheRead: Number(u.cache_read_input_tokens) || 0,
+      w1: cacheMath.split(u).w1,   // the 1-hour share of cacheWrite, priced apart
     };
     const id = (end && (m.id || j.requestId)) || '';
     const prev = id ? end.msgs.get(id) : null;
     if (!prev) s.turns++;
     for (const k of ['input', 'output', 'cacheWrite', 'cacheRead']) s.tokens[k] += now[k] - (prev ? prev[k] : 0);
+    s.write1h = (s.write1h || 0) + now.w1 - (prev ? prev.w1 || 0 : 0);
     if (id) end.msgs.set(id, now);
   }
   if (!Array.isArray(m.content)) return;
@@ -179,14 +182,15 @@ function stats(agentId, dir) {
 }
 
 // ── cost (same rule as everywhere else: unpriced model = $0, never guessed) ──
-function cost(tokens, price) {
+// write1h: how many of tokens.cacheWrite were 1-hour cache writes (2x input, not 1.25x).
+function cost(tokens, price, write1h) {
   if (!price || !tokens) return 0;
   const cr = price.cacheRead !== undefined ? price.cacheRead : (price.input || 0) * 0.1;
-  const cw = price.cacheWrite !== undefined ? price.cacheWrite : (price.input || 0) * 1.25;
+  const w1 = Math.min(Number(write1h) || 0, tokens.cacheWrite || 0);
   return ((tokens.input || 0) * (price.input || 0)
         + (tokens.output || 0) * (price.output || 0)
-        + (tokens.cacheRead || 0) * cr
-        + (tokens.cacheWrite || 0) * cw) / 1e6;
+        + (tokens.cacheRead || 0) * cr) / 1e6
+        + cacheMath.writeCost(price, (tokens.cacheWrite || 0) - w1, w1);
 }
 
 // ── discovery across every project + session on this machine ────────────────
@@ -244,7 +248,7 @@ function collect(opts = {}) {
           background: !!md.background,
           model: s.model,
           tokens: { ...s.tokens },   // copy: stats() returns a live cache object that keeps growing
-          costUSD: cost(s.tokens, opts.priceFor ? opts.priceFor(s.model) : null),
+          costUSD: cost(s.tokens, opts.priceFor ? opts.priceFor(s.model) : null, s.write1h),
           durationMs: s.durationMs,
           startedAt: s.startedAt,
           endedAt: s.endedAt,
@@ -351,7 +355,7 @@ function describe(agentId, transcriptPath, priceFor) {
     durationMs: s ? s.durationMs : 0,
     toolUses: s ? s.toolUses : 0,
     toolErrors: s ? s.toolErrors : 0,
-    costUSD: s ? cost(s.tokens, priceFor ? priceFor(s.model) : null) : 0,
+    costUSD: s ? cost(s.tokens, priceFor ? priceFor(s.model) : null, s.write1h) : 0,
   };
 }
 

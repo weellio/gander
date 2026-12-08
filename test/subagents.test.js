@@ -159,6 +159,10 @@ describe('subagents', () => {
     // explicit tiers override the derived defaults
     assert.equal(usd(sub.cost(tokens, { input: 2, output: 8, cacheRead: 1, cacheWrite: 4 })), 2 + 0.8 + 0.4 + 0.8);
     assert.equal(sub.cost(tokens, null), 0);                             // unpriced model = $0
+    // the 1-hour share of the writes costs 2x input, the rest 1.25x
+    assert.equal(usd(sub.cost({ cacheWrite: 200_000 }, { input: 2, output: 8 }, 200_000)), 0.8);
+    assert.equal(usd(sub.cost({ cacheWrite: 200_000 }, { input: 2, output: 8 }, 100_000)), 0.65);
+    assert.equal(usd(sub.cost({ cacheWrite: 200_000 }, { input: 2, output: 8 }, 900_000)), 0.8);   // never more than was written
   });
 
   test('roster spans sessions, sorts newest first, honours limit and totals cost by type', () => {

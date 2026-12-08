@@ -30,7 +30,15 @@
    ],
    "costUSD": 4.82,
    "ctxPct": 0.41,
-   "lastMessage": "Coupon field added to Checkout.svelte; the Reviewer is checking the total math while I run the cart tests."
+   "lastMessage": "Coupon field added to Checkout.svelte; the Reviewer is checking the total math while I run the cart tests.",
+   "cache": {
+    "ttl": "1h",
+    "coldAgo": -3540000,
+    "wakeTokens": 388000,
+    "wakeUSD": 7.76,
+    "wakePct": 3.9,
+    "big": true
+   }
   },
   {
    "id": "demo-s2",
@@ -71,7 +79,15 @@
     "tsAgo": 240000
    },
    "permCount": 1,
-   "lastMessage": "Key rotation is written behind the auth.keyRotation flag and the tests pass. Publishing the shared auth package needs your OK."
+   "lastMessage": "Key rotation is written behind the auth.keyRotation flag and the tests pass. Publishing the shared auth package needs your OK.",
+   "cache": {
+    "ttl": "1h",
+    "coldAgo": -420000,
+    "wakeTokens": 212000,
+    "wakeUSD": 4.24,
+    "wakePct": 2.1,
+    "big": true
+   }
   },
   {
    "id": "demo-s3",
@@ -133,7 +149,15 @@
    ],
    "costUSD": 0.64,
    "ctxPct": 0.12,
-   "lastMessage": "The test raced the splash screen. Added an idling resource; 10 of 10 runs pass. Anything else?"
+   "lastMessage": "The test raced the splash screen. Added an idling resource; 10 of 10 runs pass. Anything else?",
+   "cache": {
+    "ttl": "1h",
+    "coldAgo": 5700000,
+    "wakeTokens": 148000,
+    "wakeUSD": 2.96,
+    "wakePct": 1.5,
+    "big": true
+   }
   },
   {
    "id": "demo-s1-a",

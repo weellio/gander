@@ -122,6 +122,7 @@ It's a wrapper, not a fork: it loads the *same* dashboard the bridge serves — 
 | `fleet` `{ peers, intervalMs }` | Fleet hub polling (see above). A Settings save keeps a hand-edited `intervalMs`. |
 | `pricing` · `testCmds` · `testCmd` · `allowRemote` · `accessToken` | See the rows above. |
 | `license` | Optional licence key (also `AOC_LICENSE`). |
+| `coldMinK` [100] · `coldCompact` [false] · `coldCompactK` [200] | Mark a session's cache as going cold when the next prompt would re-cache this many thousand tokens (0 = off). Compact a parked session before its cache expires, when its chat is over `coldCompactK` thousand tokens. |
 | `ctxAlertPct` [0.85] · `usageAlertPct` [90] | Warn when a session's context is this full, and when the 5-hour plan window passes this %. |
 | `lessonMinCount` [3] | 📈 Improvement: how many times an error must repeat (across 2+ sessions) before it is suggested as a rule. |
 | `ollamaUrl` · `lmstudioUrl` [local defaults] | 🎮 GPU panel: where Ollama / LM Studio listen, if not the usual local ports. |

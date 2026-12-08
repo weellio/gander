@@ -10,6 +10,11 @@
 
   let forensics = $state(null);
   let codex = $state(null);       // OpenAI Codex sessions (CLI + Codex Desktop) — GET /api/codex
+  let wake = $state(null);        // cost to wake each recent session — GET /api/wake
+  let wakeAll = $state(false);
+  let wakeNow = $state(Date.now());
+  const wakeCost = (r) => (r.wakePct != null ? r.wakePct + '%' : '$' + (Number(r.wakeUSD) || 0).toFixed(2));
+  const wakeState = (r) => (r.ttl !== '1h' || wakeNow >= r.coldAt ? 'cold' : 'warm ' + Math.max(1, Math.ceil((r.coldAt - wakeNow) / 60000)) + 'm');
   async function load() {
     loading = true;
     // spend forensics (deterministic): where tokens went + whether it shipped.
@@ -17,6 +22,8 @@
     // don't gate one behind the other.
     forensics = null;
     fetch('/api/forensics?days=14').then((r) => r.json()).then((f) => { if (!f.error) forensics = f; }).catch(() => {});
+    wake = null; wakeNow = Date.now();
+    fetch('/api/wake').then((r) => r.json()).then((w) => { if (w && !w.error) wake = w; }).catch(() => {});
     codex = null;
     fetch('/api/codex').then((r) => r.json()).then((c) => { if (c && !c.error) codex = c; }).catch(() => {});
     try {
@@ -124,6 +131,31 @@
             <span>{shortDate(data.byDay[data.byDay.length - 1] && data.byDay[data.byDay.length - 1].date)}</span>
           </div>
         </div>
+
+        <!-- Cost to wake -->
+        {#if wake && wake.sessions && wake.sessions.length}
+          <div class="section">
+            <div class="lbl">Cost to wake <span class="muted">· {wake.planPriced ? 'share of your 5-hour window' : 'at API rates'}</span></div>
+            <div class="muted">What the next prompt costs in each session. A warm session reads its chat from the cache. A cold one writes it all again.</div>
+            <table>
+              <thead><tr><th>Session</th><th class="num">Chat</th><th class="num">Cache</th><th class="num" title="What the next prompt costs once the cache is cold">Wake</th></tr></thead>
+              <tbody>
+                {#each (wakeAll ? wake.sessions : wake.sessions.slice(0, 6)) as r (r.sessionId)}
+                  <tr>
+                    <td class="name" title={r.sessionId}>{r.name || r.project}{#if r.open}<span class="psub">open · {r.state}</span>{/if}</td>
+                    <td class="num mono">{compact(r.ctxTokens)}</td>
+                    <td class="num mono">{wakeState(r) === 'cold' ? '🧊 cold' : '🔥 ' + wakeState(r).slice(5)}</td>
+                    <td class="num mono">{wakeCost(r)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            {#if wake.sessions.length > 6}<button class="linkbtn" onclick={() => (wakeAll = !wakeAll)}>{wakeAll ? 'Show fewer' : 'Show all ' + wake.sessions.length}</button>{/if}
+            {#if wake.week && wake.week.count}
+              <div class="muted">Last 7 days: <b>{wake.week.count}</b> prompt{wake.week.count === 1 ? '' : 's'} went to a cold session and re-cached {compact(wake.week.tokens)} tokens, about {wake.week.pct != null ? wake.week.pct + '% of a 5-hour window' : money(wake.week.costUSD)}.</div>
+            {/if}
+          </div>
+        {/if}
 
         <!-- Per project -->
         <div class="section">
@@ -313,6 +345,7 @@
     background: color-mix(in srgb, #C9820A 12%, transparent); border: 0.5px solid color-mix(in srgb, #C9820A 30%, transparent); }
   .hdr { display: flex; align-items: center; gap: 8px; }
   .body { flex: 1 1 auto; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 16px; }
+  .linkbtn { align-self: flex-start; background: none; border: 0; padding: 0; font-size: 11px; color: var(--accent, #6366F1); cursor: pointer; }
   .muted { font-size: 11px; color: var(--color-text-tertiary); padding: 6px 0; }
   .mono { font-family: var(--font-mono); }
 

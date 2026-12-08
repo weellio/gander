@@ -46,6 +46,9 @@
           <div class="t"><b>{d.totals.commits}</b><span>commits</span></div>
           <div class="t"><b>${d.totals.costUSD.toFixed(2)}</b><span>{tok(d.totals.tokens)} tok</span></div>
         </div>
+        {#if d.totals.coldWakes?.count}
+          <div class="hint">🧊 <b>{d.totals.coldWakes.count}</b> prompt{d.totals.coldWakes.count === 1 ? '' : 's'} went to a session whose cache had expired. They re-cached {tok(d.totals.coldWakes.tokens)} tokens: about <b>${d.totals.coldWakes.costUSD.toFixed(2)}</b>, {Math.round(d.totals.coldWakes.share * 100)}% of the spend.</div>
+        {/if}
         <div class="hint">Everything below is parsed from your <code>~/.claude</code> transcripts and each project's git log — deterministic, no model calls. Spend is estimated at API list prices.</div>
 
         {#if !d.projects.length}

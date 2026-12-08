@@ -1,4 +1,7 @@
-import { writable } from 'svelte/store';
+import { writable, readable } from 'svelte/store';
+
+// A shared clock for countdowns (cache going cold). One timer for the whole page.
+export const nowTick = readable(Date.now(), (set) => { const t = setInterval(() => set(Date.now()), 15000); return () => clearInterval(t); });
 
 // localStorage-backed writable store
 function persisted(key, initial) {

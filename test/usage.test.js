@@ -92,6 +92,21 @@ describe('PRICING cost math', () => {
       );
     }
   });
+
+  test('a 1-hour cache write is 2x input for every tier, and for a custom price that leaves it out', () => {
+    for (const tier of ['opus', 'sonnet', 'haiku', 'fable']) {
+      assert.ok(Math.abs(P[tier].cacheWrite1h / P[tier].input - 2) < 1e-9, `${tier}: cacheWrite1h should be 2x input`);
+    }
+    assert.equal(usage.rateFor('deepseek-chat', { deepseek: { input: 0.5, output: 1 } }).cacheWrite1h, 1);
+    assert.equal(usage.rateFor('deepseek-chat', { deepseek: { input: 0.5, output: 1, cacheWrite1h: 0.7 } }).cacheWrite1h, 0.7);
+    assert.equal(usage.rateFor('some-local-model').cacheWrite1h, 0);
+  });
+
+  test('what-if prices the 1-hour share of the writes at the 1-hour rate', () => {
+    const w = usage.whatIf({ ctxModel: 'claude-opus-4-8', input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000, cacheWrite1h: 600_000 });
+    assert.equal(w.sonnet, 0.4 * 3.75 + 0.6 * 6);
+    assert.equal(w.haiku, 0.4 * 1.25 + 0.6 * 2);
+  });
 });
 
 // ---------------------------------------------------------------------------

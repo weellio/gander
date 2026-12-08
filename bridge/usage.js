@@ -11,25 +11,28 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const readline = require('readline');
+const cache = require('./cache');   // cache-write prices by lifetime + cold-cache tracking
 
 // ---------------------------------------------------------------------------
 // PRICING — USD per 1,000,000 tokens. Edit here to update rates.
 // Matched against the model id by substring (first hit wins). Unknown -> sonnet.
 // ---------------------------------------------------------------------------
 const PRICING = {
-  opus:   { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.50 },
-  sonnet: { input: 3,  output: 15, cacheWrite: 3.75,  cacheRead: 0.30 },
-  haiku:  { input: 1,  output: 5,  cacheWrite: 1.25,  cacheRead: 0.10 },
-  fable:  { input: 10, output: 50, cacheWrite: 12.50, cacheRead: 1.00 },  // Fable 5 / Mythos 5
+  // cacheWrite is a 5-minute write (1.25x input); cacheWrite1h a 1-hour one (2x input).
+  opus:   { input: 15, output: 75, cacheWrite: 18.75, cacheWrite1h: 30, cacheRead: 1.50 },
+  sonnet: { input: 3,  output: 15, cacheWrite: 3.75,  cacheWrite1h: 6,  cacheRead: 0.30 },
+  haiku:  { input: 1,  output: 5,  cacheWrite: 1.25,  cacheWrite1h: 2,  cacheRead: 0.10 },
+  fable:  { input: 10, output: 50, cacheWrite: 12.50, cacheWrite1h: 20, cacheRead: 1.00 },  // Fable 5 / Mythos 5
 };
-const ZERO = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+const ZERO = { input: 0, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 };
 
 // Optional per-model price overrides from bridge/aoc-config.json, so non-Anthropic
 // or local backends (e.g. routed through claude-code-router) get priced correctly:
 //   { "pricing": { "deepseek": { "input": 0.27, "output": 1.10 },
 //                  "gemini-2.5-flash": { "input": 0.30, "output": 2.50 } } }
 // Keys match as case-insensitive substrings of the model id (first hit wins);
-// cacheWrite/cacheRead default to 1.25x / 0.1x input if you omit them.
+// cacheWrite/cacheRead default to 1.25x / 0.1x input if you omit them, and
+// cacheWrite1h (a 1-hour cache write) to 2x input.
 const CONFIG_PATH = path.join(__dirname, 'aoc-config.json');
 function pricingOverrides() {
   try { const c = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); return c && c.pricing && typeof c.pricing === 'object' ? c.pricing : {}; }
@@ -42,6 +45,7 @@ function normRate(r) {
     input: inp,
     output: Number(r.output) || 0,
     cacheWrite: r.cacheWrite != null ? Number(r.cacheWrite) || 0 : inp * 1.25,
+    cacheWrite1h: r.cacheWrite1h != null ? Number(r.cacheWrite1h) || 0 : inp * 2,
     cacheRead: r.cacheRead != null ? Number(r.cacheRead) || 0 : inp * 0.1,
   };
 }
@@ -81,17 +85,20 @@ function whatIf(s) {
   if (!/opus|fable|mythos/.test(m)) return null;
   const at = (k) => {
     const r = PRICING[k];
-    return Math.round((((s.input || 0) * r.input + (s.output || 0) * r.output + (s.cacheWrite || 0) * r.cacheWrite + (s.cacheRead || 0) * r.cacheRead) / 1e6) * 100) / 100;
+    const w1 = s.cacheWrite1h || 0, w5 = Math.max(0, (s.cacheWrite || 0) - w1);
+    return Math.round((((s.input || 0) * r.input + (s.output || 0) * r.output + (s.cacheRead || 0) * r.cacheRead) / 1e6 + cache.writeCost(r, w5, w1)) * 100) / 100;
   };
   return { sonnet: at('sonnet'), haiku: at('haiku') };
 }
 
-function costOf(model, input, output, cacheWrite, cacheRead, overrides) {
+// w5 / w1: cache-write tokens by lifetime (5-minute / 1-hour). They are priced
+// apart because a 1-hour write costs 2x input against 1.25x.
+function costOf(model, input, output, w5, w1, cacheRead, overrides) {
   const r = rateFor(model, overrides);
   return (
     (input / 1e6) * r.input +
     (output / 1e6) * r.output +
-    (cacheWrite / 1e6) * r.cacheWrite +
+    cache.writeCost(r, w5, w1) +
     (cacheRead / 1e6) * r.cacheRead
   );
 }
@@ -228,11 +235,19 @@ async function build() {
   // (The window's actual reset time comes live from dispatch rate_limit_events.)
   const windowStartMs = Date.now() - 5 * 3600 * 1000;
   const window5h = { costUSD: 0, tokens: 0, outputTokens: 0, messages: 0 };
+  // Spend in 5-minute buckets over the last 6 hours, so the bridge can price a
+  // percent of the plan's own 5-hour window (which starts when it starts, not now).
+  const BUCKET_MS = 300e3;
+  const spendFromMs = Date.now() - 6 * 3600 * 1000;
+  const spend = new Map();     // bucketStartMs -> usd
+  const trackers = new Map();  // sessionId -> cache tracker (main transcripts only)
+  const subDir = path.sep + 'subagents' + path.sep;
 
   for (const entry of entries) {
     const sessionId = path.basename(entry.file).replace(/\.jsonl$/i, '');
     // Dedup streaming partials: same request/message id is logged many times.
     const seen = new Set();
+    const isMain = !entry.file.includes(subDir);
 
     await streamLines(entry.file, (o) => {
       if (!o || o.type !== 'assistant') return;
@@ -256,12 +271,25 @@ async function build() {
       const cwd = canonPath(o.cwd || decodeDirName(entry.dir));
       const ts = o.timestamp || null;
       const tokens = input + output + cacheWrite + cacheRead;
-      const cost = costOf(model, input, output, cacheWrite, cacheRead, overrides);
+      const { w5, w1 } = cache.split(u);
+      const cost = costOf(model, input, output, w5, w1, cacheRead, overrides);
+      const tms = ts ? Date.parse(ts) : 0;
 
       // rolling 5h window
-      if (ts) {
-        const tms = Date.parse(ts);
+      if (tms) {
         if (tms >= windowStartMs) { window5h.costUSD += cost; window5h.tokens += tokens; window5h.outputTokens += output; window5h.messages++; }
+        if (tms >= spendFromMs) { const b = Math.floor(tms / BUCKET_MS) * BUCKET_MS; spend.set(b, (spend.get(b) || 0) + cost); }
+      }
+
+      // Cache state: the main chain only. A sub-agent has its own cache, and a
+      // placeholder turn made no request, so neither renews this session's.
+      let wake = null;
+      if (isMain && !o.isSidechain && model !== '<synthetic>' && tms) {
+        let tr = trackers.get(sessionId);
+        if (!tr) { tr = cache.tracker(); trackers.set(sessionId, tr); }
+        const before = tr.wakes.length;
+        cache.feed(tr, tms, u, model, rateFor(model, overrides));
+        if (tr.wakes.length > before) wake = tr.wakes[tr.wakes.length - 1];
       }
 
       // totals
@@ -302,11 +330,12 @@ async function build() {
       if (dk) {
         let dd = days.get(dk);
         if (!dd) {
-          dd = { costUSD: 0, tokens: 0 };
+          dd = { costUSD: 0, tokens: 0, coldWakes: 0, coldTokens: 0, coldCostUSD: 0 };
           days.set(dk, dd);
         }
         dd.costUSD += cost;
         dd.tokens += tokens;
+        if (wake) { dd.coldWakes++; dd.coldTokens += wake.tokens; dd.coldCostUSD += wake.costUSD; }
       }
 
       // by session
@@ -314,7 +343,8 @@ async function build() {
       if (!s) {
         s = {
           sessionId, project: cwd, tokens: 0, costUSD: 0, lastActive: null,
-          input: 0, output: 0, cacheWrite: 0, cacheRead: 0, outputCost: 0,
+          input: 0, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, outputCost: 0,
+          coldWakes: 0, coldTokens: 0, coldCostUSD: 0,
           ctxTokens: 0, ctxModel: model, ctxTs: null,
         };
         sessions.set(sessionId, s);
@@ -324,7 +354,9 @@ async function build() {
       s.input += input;
       s.output += output;
       s.cacheWrite += cacheWrite;
+      s.cacheWrite1h += w1;
       s.cacheRead += cacheRead;
+      if (wake) { s.coldWakes++; s.coldTokens += wake.tokens; s.coldCostUSD += wake.costUSD; }
       s.outputCost += (output / 1e6) * rateFor(model, overrides).output;
       if (ts && (!s.lastActive || ts > s.lastActive)) s.lastActive = ts;
       // Latest turn's context size = everything fed to the model that turn
@@ -369,7 +401,7 @@ async function build() {
     const da = String(d.getDate()).padStart(2, '0');
     const key = `${y}-${mo}-${da}`;
     const hit = days.get(key);
-    byDay.push({ date: key, costUSD: hit ? hit.costUSD : 0, tokens: hit ? hit.tokens : 0 });
+    byDay.push({ date: key, costUSD: hit ? hit.costUSD : 0, tokens: hit ? hit.tokens : 0, coldWakes: hit ? hit.coldWakes : 0, coldTokens: hit ? hit.coldTokens : 0, coldCostUSD: hit ? hit.coldCostUSD : 0 });
   }
 
   // topSessions — top 10 by cost
@@ -389,6 +421,7 @@ async function build() {
   //   outShare  — output's share of spend (output is 5x input; high = verbose)
   //   cacheHit  — fraction of input-side tokens served from cache (high = efficient)
   //   ctxPct    — latest turn's context ÷ model limit (high = near auto-compact)
+  //   cache     — when the prompt cache goes cold and what the next prompt then costs
   const bySession = {};
   for (const s of sessions.values()) {
     const inputSide = s.input + s.cacheWrite + s.cacheRead;
@@ -401,7 +434,12 @@ async function build() {
       input: s.input,
       output: s.output,
       cacheWrite: s.cacheWrite,
+      cacheWrite1h: s.cacheWrite1h,
       cacheRead: s.cacheRead,
+      coldWakes: s.coldWakes,
+      coldTokens: s.coldTokens,
+      coldCostUSD: s.coldCostUSD,
+      cache: trackers.has(s.sessionId) ? cache.stateOf(trackers.get(s.sessionId), rateFor(trackers.get(s.sessionId).model, overrides)) : null,
       outShare: s.costUSD > 0 ? s.outputCost / s.costUSD : 0,
       cacheHit: inputSide > 0 ? s.cacheRead / inputSide : 0,
       ctxTokens: s.ctxTokens,
@@ -420,6 +458,7 @@ async function build() {
     topSessions,
     bySession,
     window5h,
+    spend: Array.from(spend.entries()).sort((a, b) => a[0] - b[0]),
     generatedAt: new Date().toISOString(),
     fileCount: entries.length,
   };
@@ -441,7 +480,7 @@ function emptyShape() {
     const y = d.getFullYear();
     const mo = String(d.getMonth() + 1).padStart(2, '0');
     const da = String(d.getDate()).padStart(2, '0');
-    byDay.push({ date: `${y}-${mo}-${da}`, costUSD: 0, tokens: 0 });
+    byDay.push({ date: `${y}-${mo}-${da}`, costUSD: 0, tokens: 0, coldWakes: 0, coldTokens: 0, coldCostUSD: 0 });
   }
   return {
     totals: { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, totalTokens: 0, costUSD: 0 },
@@ -451,6 +490,7 @@ function emptyShape() {
     topSessions: [],
     bySession: {},
     window5h: { costUSD: 0, tokens: 0, outputTokens: 0, messages: 0 },
+    spend: [],
     generatedAt: new Date().toISOString(),
     fileCount: 0,
   };

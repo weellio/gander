@@ -57,6 +57,7 @@ const board = require('./board.js');
 const digest = require('./digest.js');
 const replay = require('./replay.js');
 const fleet = require('./fleet.js');
+const cacheMath = require('./cache.js'); // prompt-cache prices, cold-cache state, cost to wake
 const mod = require('./mod.js');       // gander-feed mod (Claude Code 2.1.287+ in-process hooks): exact per-session telemetry
 const terminal = require('./terminal.js'); // how a terminal window is opened per platform (pure; the quoting is tested)
 const datasets = require('./datasets.js'); // row-shaped datasets: /api/datasets, the MCP connector's tools, the dashboard data pack
@@ -447,6 +448,69 @@ function checkPlanLimit() {
 }
 
 const costSamples = new Map();   // sessionId -> { cost, ts, ema, streak }
+
+// ── cold cache ───────────────────────────────────────────────────────────────
+// A session idle past its prompt cache's lifetime pays to re-cache the whole
+// conversation on its next prompt. The tile counts down to that moment, the
+// feed says so once, and (if switched on) Gander compacts the session first.
+let planRate = null;             // last good USD per percent of the 5-hour window
+function planUsdPerPct(u, now) {
+  let pct = null, resetsAt = 0;
+  if (planLimits && planLimits.fiveHour && now - planLimits.at < 15 * 60e3) {
+    pct = planLimits.fiveHour.pct; resetsAt = planLimits.fiveHour.resetsAt;
+  } else {
+    for (const a of agents.values()) {
+      if (!a.root) continue;
+      const f = mod.forSession(sidOf(a), now);
+      const r = f && f.live && (f.rateLimits || []).find((x) => x.kind === 'five_hour');
+      if (r) { pct = r.percentUsed; resetsAt = r.resetsAt; break; }
+    }
+  }
+  const v = cacheMath.usdPerPct({ pct, resetsAt, spend: u && u.spend, window5hUSD: u && u.window5h && u.window5h.costUSD, now });
+  if (v) planRate = v;
+  return planRate;
+}
+const coldCfg = () => ({
+  minK: cfg.coldMinK === undefined ? 100 : Number(cfg.coldMinK) || 0,
+  compact: !!cfg.coldCompact,
+  compactK: cfg.coldCompactK === undefined ? 200 : Number(cfg.coldCompactK) || 0,
+});
+const wakePriceText = (c) => (c.wakePct != null ? `about ${c.wakePct}% of the 5-hour window` : `about $${c.wakeUSD.toFixed(2)} at API rates`);
+const coldSeen = new Map();      // sessionId -> { warnedFor, compactedFor } (the lastTs each fired for)
+function coldCheck(a, sid, tc, view, now) {
+  if (a.closed) return;
+  let r = coldSeen.get(sid);
+  if (!r) { r = {}; coldSeen.set(sid, r); }
+  const cc = coldCfg();
+  // Two safe ways in: a session the bridge hosts takes the command on its own
+  // input, and a window Gander opened itself takes keys by its captured pid.
+  // Never a title match: that could land "/compact" in an editor.
+  const hosted = dispatch.isHosted(sid);
+  const win = !hosted && process.platform === 'win32' && a.cwd ? sessionWindows.get(projKeyOf(a.cwd)) : null;
+  const who = a.name || a.project || sid.slice(0, 8);
+  if (cacheMath.shouldCompact({ enabled: cc.compact, minTokens: cc.compactK * 1000, state: a.state, cache: tc, hasWindow: hosted || !!win, doneFor: r.compactedFor, now })) {
+    r.compactedFor = tc.lastTs; r.warnedFor = tc.lastTs;
+    if (hosted) {
+      const out = dispatch.send(sid, '/compact');
+      pushFeed({ ts: now, agentId: a.id, agent: who, project: a.project, sessionId: sid, state: a.state, error: false,
+        log: out && out.ok ? `🗜 compacted before the cache went cold (${Math.round(tc.ctxTokens / 1000)}k tokens of context)` : `🧊 could not send /compact before the cache goes cold` });
+      return;
+    }
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(SCRIPTS_DIR, 'sendkeys.ps1'), '-Keys', '/compact{ENTER}', '-WinPid', String(win.pid)],
+      { timeout: 9000, windowsHide: true }, (err, stdout) => {
+        const sent = !err && !/not activatable|no open window/i.test(String(stdout || ''));
+        pushFeed({ ts: Date.now(), agentId: a.id, agent: who, project: a.project, sessionId: sid, state: a.state, error: false,
+          log: sent ? `🗜 compacted before the cache went cold (${Math.round(tc.ctxTokens / 1000)}k tokens of context)` : `🧊 could not reach the window to compact before the cache goes cold` });
+      });
+    return;
+  }
+  if (cacheMath.shouldWarn({ minTokens: cc.minK * 1000, cache: tc, warnedFor: r.warnedFor, now })) {
+    r.warnedFor = tc.lastTs;
+    const mins = Math.max(1, Math.round((tc.coldAt - now) / 60000));
+    pushFeed({ ts: now, agentId: a.id, agent: who, project: a.project, sessionId: sid, state: a.state, error: false,
+      log: `🧊 cache goes cold in ${mins} min. After that the next prompt re-caches ${Math.round(tc.wakeTokens / 1000)}k tokens: ${wakePriceText(view)}` });
+  }
+}
 function sidOf(a) { return a.sessionId || (String(a.id).startsWith('sess:') ? String(a.id).slice(5) : null); }
 async function sampleBurn() {
   try {
@@ -454,6 +518,7 @@ async function sampleBurn() {
     if (!u || !u.bySession) return;
     try { queue.setCosts(u.bySession); } catch (_) {}   // 💲 cost per queue task
     const now = Date.now();
+    const perPct = planUsdPerPct(u, now);
     for (const a of agents.values()) {
       if (a.costManual) continue;                       // explicit override (e.g. demo) wins
       // Cost is tracked per SESSION (one transcript). A sub-agent's sessionId is its
@@ -472,6 +537,13 @@ async function sampleBurn() {
       if (typeof s.costUSD !== 'number') continue;
       a.costUSD = s.costUSD;
       a.costExact = exact ? true : undefined;
+      // Prompt cache: when it goes cold (a time, so the page counts down itself)
+      // and what the next prompt costs once it has.
+      const tc = u.bySession[sid] && u.bySession[sid].cache;
+      if (tc) {
+        a.cache = { ttl: tc.ttl, coldAt: tc.coldAt, wakeTokens: tc.wakeTokens, wakeUSD: Math.round(tc.wakeUSD * 100) / 100, wakePct: cacheMath.planPct(tc.wakeUSD, perPct), big: coldCfg().minK > 0 && tc.wakeTokens >= coldCfg().minK * 1000 };
+        try { coldCheck(a, sid, tc, a.cache, now); } catch (_) {}
+      } else if (a.cache) { a.cache = undefined; }
       let rec = costSamples.get(sid);
       if (!rec) { costSamples.set(sid, { cost: s.costUSD, ts: now, ema: 0, streak: 0 }); a.burnRate = 0; a.burnStreak = 0; continue; }
       // The usage summary is cached (60s TTL) while we sample every 30s, so equal
@@ -3684,6 +3756,23 @@ Allow / Deny it in the dashboard rail.`);
     } catch (e) { return sendJson(res, 500, { error: e.message }); }
   }
 
+  // Cost to wake: every recent session's prompt cache, dearest wake first, plus
+  // what cold wakes cost over the last week. Read-only, from the usage summary.
+  if (url === '/api/wake' && req.method === 'GET') {
+    try {
+      const u = await usage.summaryAsync();
+      const now = Date.now();
+      const perPct = planUsdPerPct(u, now);
+      const open = new Map();
+      for (const a of agents.values()) { if (a.root && !a.closed) { const sid = sidOf(a); if (sid) open.set(sid, { id: a.id, name: a.name || a.project || '', state: a.state }); } }
+      return sendJson(res, 200, {
+        sessions: cacheMath.wakeList(u.bySession, { now, days: 7, perPct, open }),
+        week: cacheMath.wakeTotals(u.byDay, 7, perPct),
+        planPriced: !!perPct, minK: coldCfg().minK, generatedAt: now,
+      });
+    } catch (e) { return sendJson(res, 500, { error: e.message }); }
+  }
+
   if (url === '/api/suggestions' && req.method === 'GET') {
     return sendJson(res, 200, buildSuggestions());
   }
@@ -4063,6 +4152,7 @@ Allow / Deny it in the dashboard rail.`);
     burnAlert: Number(cfg.burnAlert) > 0 ? Number(cfg.burnAlert) : 5.0,
     longRunMinutes: Number(cfg.longRunMinutes) || 0,
     ctxAlertPct: cfg.ctxAlertPct === undefined ? 0.85 : Number(cfg.ctxAlertPct) || 0,
+    coldMinK: coldCfg().minK, coldCompact: coldCfg().compact, coldCompactK: coldCfg().compactK,
     usageAlertPct: cfg.usageAlertPct === undefined ? 90 : Number(cfg.usageAlertPct) || 0,
     lessonMinCount: Number(cfg.lessonMinCount) >= 2 ? Number(cfg.lessonMinCount) : 3,
     ollamaUrl: String(cfg.ollamaUrl || ''), lmstudioUrl: String(cfg.lmstudioUrl || ''), gameNames: gameNamesCfg().join(', '),
@@ -4098,6 +4188,9 @@ Allow / Deny it in the dashboard rail.`);
     if (body.burnAlert !== undefined) { cfg.burnAlert = num(body.burnAlert, 0, 10000, 5); BURN_ALERT = cfg.burnAlert > 0 ? cfg.burnAlert : 5.0; }
     if (body.longRunMinutes !== undefined) cfg.longRunMinutes = num(body.longRunMinutes, 0, 100000, 0);
     if (body.ctxAlertPct !== undefined) cfg.ctxAlertPct = num(body.ctxAlertPct, 0, 1, 0.85);
+    if (body.coldMinK !== undefined) cfg.coldMinK = num(body.coldMinK, 0, 2000, 100);
+    if (body.coldCompact !== undefined) cfg.coldCompact = !!body.coldCompact;
+    if (body.coldCompactK !== undefined) cfg.coldCompactK = num(body.coldCompactK, 20, 2000, 200);
     if (body.usageAlertPct !== undefined) cfg.usageAlertPct = num(body.usageAlertPct, 0, 100, 90);
     if (body.lessonMinCount !== undefined) cfg.lessonMinCount = num(body.lessonMinCount, 2, 50, 3);
     if (body.quietHours !== undefined && body.quietHours && typeof body.quietHours === 'object') cfg.quietHours = quiet.normalize(body.quietHours);

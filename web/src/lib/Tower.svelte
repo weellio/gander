@@ -6,6 +6,7 @@
   // short time-lapse or a poster.
   import { onMount } from 'svelte';
   import { STATE_COLORS, STATE_LABEL } from './states.js';
+  import { cacheView, wakePrice } from './cache-view.js';
   import { towerDirector, towerSignals, towerMotion, towerHide, towerSky, towerShow, towerProcs, towerFold } from './stores.js';
   import { layoutTowers, liveRooms, snapshotAt, makeWarp, dayStats, sampleDay, skyAt, SKY_PRESETS, aliasMap, labelFor, signalKind, signalSummary, SIGNALS, isShip, fmtDur } from './tower-model.js';
   import { loadCityArt, drawOverlay } from './city/art.js';
@@ -84,6 +85,9 @@
     const title = r.id === (root && root.id) ? proj : `${proj} · ${name}`;
     const what = r.needsYou ? (r.awaitMsg ? 'Needs you: ' + r.awaitMsg : 'Needs you') : (STATE_LABEL[r.state] || r.state);
     const detail = !hide && r.line && !r.needsYou ? ' · ' + String(r.line).slice(0, 70) : '';
+    // the boiler by a hall shows the prompt cache; the caption says it in words
+    const cv = cacheView(r.cache, Date.now());
+    if (cv && (cv.cold || cv.soon)) return { title, sub: what + ' · ' + cv.text.toLowerCase() + ' (' + wakePrice(r.cache) + ' to wake)', color: r.needsYou ? '#F59E0B' : STATE_COLORS[r.state] || '#888' };
     return { title, sub: what + detail, color: r.needsYou ? '#F59E0B' : STATE_COLORS[r.state] || '#888' };
   }
 

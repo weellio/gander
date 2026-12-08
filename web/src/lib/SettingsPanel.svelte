@@ -184,6 +184,7 @@
       testCmd: j.testCmd || '', codex: !!j.codex, allowRemote: !!j.allowRemote, fleetIntervalMs: Number(j.fleetIntervalMs) || 0,
       ctxAlertPct: j.ctxAlertPct === undefined ? 0.85 : Number(j.ctxAlertPct) || 0,
       usageAlertPct: j.usageAlertPct === undefined ? 90 : Number(j.usageAlertPct) || 0,
+      coldMinK: j.coldMinK === undefined ? 100 : Number(j.coldMinK) || 0, coldCompact: !!j.coldCompact, coldCompactK: Number(j.coldCompactK) || 200,
       lessonMinCount: Number(j.lessonMinCount) || 3,
       ollamaUrl: j.ollamaUrl || '', lmstudioUrl: j.lmstudioUrl || '', gameNames: j.gameNames || '',
     };
@@ -210,6 +211,7 @@
       testCmd: String(adv.testCmd || '').trim(), testCmds, codex: !!adv.codex, allowRemote: !!adv.allowRemote, fleetIntervalMs: Number(adv.fleetIntervalMs) || 0,
       ctxAlertPct: (Number(advCtxPctUI) || 0) / 100,
       usageAlertPct: Number(adv.usageAlertPct) || 0,
+      coldMinK: Number(adv.coldMinK) || 0, coldCompact: !!adv.coldCompact, coldCompactK: Number(adv.coldCompactK) || 200,
       lessonMinCount: Math.max(2, Number(adv.lessonMinCount) || 3),
       ollamaUrl: String(adv.ollamaUrl || '').trim(), lmstudioUrl: String(adv.lmstudioUrl || '').trim(), gameNames: String(adv.gameNames || ''),
       quietHours: { enabled: !!quiet.enabled, start: quiet.start, end: quiet.end, critical: quiet.critical },
@@ -762,6 +764,9 @@
           <label class="cbrow">Long-run nudge <input class="in num" type="number" min="0" max="1440" bind:value={adv.longRunMinutes} /> minutes <span class="dim">(0 = off)</span></label>
           <label class="cbrow">Context alert at <input class="in num" type="number" min="0" max="100" bind:value={advCtxPctUI} onchange={() => (adv.ctxAlertPct = (Number(advCtxPctUI) || 0) / 100)} /> % full <span class="dim">(0 = off)</span></label>
           <label class="cbrow">Plan-limit alert at <input class="in num" type="number" min="0" max="100" bind:value={adv.usageAlertPct} /> % of the 5-hour window <span class="dim">(needs the status line installed)</span></label>
+          <label class="cbrow">Cold-cache mark when a wake re-caches <input class="in num" type="number" min="0" max="2000" bind:value={adv.coldMinK} /> thousand tokens or more <span class="dim">(0 = off)</span></label>
+          <label class="cbrow"><input type="checkbox" bind:checked={adv.coldCompact} /> Compact a parked session before its cache goes cold, when its chat is over <input class="in num" type="number" min="20" max="2000" bind:value={adv.coldCompactK} /> thousand tokens</label>
+          <div class="tg-hint">Gander types <code>/compact</code> about 10 minutes before the cache expires. A compact drops detail from the chat. It works only on Windows, for sessions started from Gander in their own window.</div>
           <label class="cbrow">Suggest a rule after <input class="in num" type="number" min="2" max="50" bind:value={adv.lessonMinCount} /> repeats of the same error <span class="dim">(📈 Improvement panel; also needs 2+ sessions)</span></label>
           <label class="cbrow">Ollama address <input class="in grow" type="text" placeholder="http://127.0.0.1:11434 (default)" bind:value={adv.ollamaUrl} /></label>
           <label class="cbrow">LM Studio address <input class="in grow" type="text" placeholder="http://127.0.0.1:1234 (default)" bind:value={adv.lmstudioUrl} /></label>

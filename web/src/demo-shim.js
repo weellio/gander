@@ -18,7 +18,7 @@ const REPO = 'https://github.com/weellio/gander';
 const TICK_MS = 3000;
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
-const FILES = ['state', 'feed', 'usage', 'projects', 'health', 'gpu', 'queue', 'safety', 'mcp-config', 'mod-status', 'datasets', 'briefings', 'routines', 'board', 'history', 'subagents', 'digest', 'lessons', 'patterns', 'suggestions', 'skills', 'skill-usage', 'processes', 'forensics', 'codex', 'inspect', 'session-meta', 'context-breakdown', 'transcript', 'github', 'search', 'replay', 'away', 'configs'];
+const FILES = ['state', 'feed', 'usage', 'wake', 'projects', 'health', 'gpu', 'queue', 'safety', 'mcp-config', 'mod-status', 'datasets', 'briefings', 'routines', 'board', 'history', 'subagents', 'digest', 'lessons', 'patterns', 'suggestions', 'skills', 'skill-usage', 'processes', 'forensics', 'codex', 'inspect', 'session-meta', 'context-breakdown', 'transcript', 'github', 'search', 'replay', 'away', 'configs'];
 const fx = {};
 let ready = null;
 function load() {
@@ -83,7 +83,7 @@ function boot() {
   procs = base.procs || [];
   feed = (rebase(fx.feed, now).events || []);
   usage = rebase(fx.usage, now);
-  for (const k of ['projects', 'history', 'subagents', 'queue', 'safety', 'board', 'briefings', 'routines', 'lessons', 'digest', 'forensics', 'skill-usage', 'search', 'transcript', 'away', 'configs']) fx[k] = rebase(fx[k], now);
+  for (const k of ['wake', 'projects', 'history', 'subagents', 'queue', 'safety', 'board', 'briefings', 'routines', 'lessons', 'digest', 'forensics', 'skill-usage', 'search', 'transcript', 'away', 'configs']) fx[k] = rebase(fx[k], now);
   setInterval(step, TICK_MS);
 }
 function todayRow() { const k = dayKey(new Date()); return (usage.byDay || []).find((d) => d.date === k); }
@@ -117,7 +117,7 @@ function step() {
   }
   // 3. the idle session wakes up now and then, then parks again
   const idle = agents.find((a) => a.id === 'demo-s4');
-  if (idle && tick % 20 === 10 && idle.state === 'idle') setState(idle, 'thinking', 'reading the stack trace');
+  if (idle && tick % 20 === 10 && idle.state === 'idle') { setState(idle, 'thinking', 'reading the stack trace'); if (idle.cache) idle.cache = { ...idle.cache, coldAt: Date.now() + 3600e3 }; }   // a prompt renews the cache
   else if (idle && tick % 20 === 13 && idle.state !== 'idle') setState(idle, 'idle', 'waiting for your next prompt');
   // 4. money keeps moving (a cent or two per tick across the floor — visible, not silly)
   const row = todayRow();

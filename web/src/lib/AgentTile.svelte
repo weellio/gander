@@ -1,6 +1,7 @@
 <script>
   import { STATE_COLORS, STATE_LABEL } from './states.js';
-  import { costAlerts } from './stores.js';
+  import { costAlerts, nowTick } from './stores.js';
+  import { cacheView } from './cache-view.js';
   import Avatar from './Avatar.svelte';
 
   let { agent, onOpen = () => {} } = $props();
@@ -15,6 +16,8 @@
     ? 'OpenAI Codex session · ' + [agent.codex?.originator || 'codex', agent.model, agent.codex?.turns != null ? agent.codex.turns + ' turns' : ''].filter(Boolean).join(' · ') + ' · read-only (reply in Codex)'
     : '');
   function open() { onOpen(agent.id); }
+  // prompt cache: shown once it is cold or about to be, so a busy tile stays quiet
+  let cv = $derived(cacheView(agent.cache, $nowTick));
 </script>
 
 <!-- A click opens the full agent modal (read · reply · stop · transcript · cost · GitHub),
@@ -35,6 +38,8 @@
     {#if agent.model && agent.model !== 'inherit'}<span class="model" class:local={agent.localModel} title={agent.localModel ? 'Runs on a local model (Ollama / LM Studio) — see 🎮 GPU for what it is holding' : 'Defined model'}>{agent.localModel ? '🖥 ' : ''}{agent.model}</span>{/if}
     <span class="badge">{awaiting ? '🔔 ' : ''}{STATE_LABEL[agent.state] || agent.state}</span>
   </div>
+
+  {#if cv && (cv.cold || cv.soon)}<span class="cache" class:cold={cv.cold} title={cv.text + '. ' + cv.detail}>{cv.label}</span>{/if}
 
   <div class="avatar"><Avatar {agent} /></div>
 
@@ -73,6 +78,10 @@
   .cost { font-size: 9px; font-family: var(--font-mono); padding: 2px 6px; border-radius: 99px; white-space: nowrap;
     background: var(--color-background-secondary); color: var(--color-text-secondary); border: 0.5px solid var(--color-border-tertiary); }
   .cost.hot { background: #EF4444; color: #fff; border-color: #EF4444; }
+  .cache { position: absolute; top: 36px; right: 10px; z-index: 1;
+    font-size: 9px; font-family: var(--font-mono); padding: 2px 6px; border-radius: 99px; white-space: nowrap;
+    color: #B45309; background: #F59E0B1f; border: 0.5px solid #F59E0B80; }
+  .cache.cold { color: #0E7490; background: #06B6D41a; border-color: #06B6D480; }
   .model { font-size: 9px; font-family: var(--font-mono); padding: 2px 6px; border-radius: 99px; white-space: nowrap;
     background: var(--color-background-secondary); color: var(--color-text-tertiary); border: 0.5px solid var(--color-border-tertiary); }
   .model.local { color: #7C3AED; border-color: #7C3AED66; background: #7C3AED1a; font-weight: 600; }

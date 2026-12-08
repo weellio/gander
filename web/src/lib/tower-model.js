@@ -221,7 +221,7 @@ function fromAgent(a, r, now) {
     name: a.name || (r && r.name) || '', role: a.role || (a.sub && a.sub.agentType) || (r && r.role) || '', project: a.project || (r && r.project) || '',
     sessionId: a.sessionId || (r && r.sessionId), bornAt, sig: a.sig || null, s: (r && r.s) || [], g: (r && r.g) || [], tools: (r && r.tools) || 0,
     state: refineState(a.state || 'idle', a.logLines && a.logLines[0]), since: a.updatedAt || now, ended: !!a.closed, live: true, age: now - bornAt,
-    line: (a.logLines && a.logLines[0]) || '', ctxPct: a.ctxPct, stalled: !!a.stalled, retiring: !!a.retiring,
+    line: (a.logLines && a.logLines[0]) || '', ctxPct: a.ctxPct, cache: a.cache || null, stalled: !!a.stalled, retiring: !!a.retiring,
     needsYou: a.state === 'awaiting' || !!a.perm, awaitMsg: a.awaitMsg || (a.perm && a.perm.tool) || '', title: a.title || '', machine: a.machine || '',
   };
 }

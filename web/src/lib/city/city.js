@@ -254,18 +254,25 @@ export function createCity(canvas, opts = {}) {
     const plate = makeLabel({ h: 0.22, style: 'brass', max: 30 }); plate.position.set(0, 0.2, DEPTH / 2 + 0.22); g.add(plate);
     const ticker = makeLabel({ h: 0.17, style: 'nixie', max: 30, minPx: 13 }); ticker.position.set(0.1, h - 0.24, DEPTH / 2 + 0.1); g.add(ticker);
     const bang = makeLabel({ h: 0.5, style: 'bare', max: 3 }); bang.position.set(0, h - 0.5, DEPTH / 2 - 0.2); bang.visible = false; g.add(bang);
-    let fluid = null, fluidMat = null;
+    let fluid = null, fluidMat = null, fireMat = null;
     if (cell.hall) {
       g.add(mesh(GEO.cyl, MAT.glass, 0.13, h - 0.5, 0.13, -w / 2 - 0.16, h / 2, DEPTH / 2 - 0.1), mesh(GEO.cyl, MAT.brass, 0.17, 0.08, 0.17, -w / 2 - 0.16, 0.24, DEPTH / 2 - 0.1), mesh(GEO.cyl, MAT.brass, 0.17, 0.08, 0.17, -w / 2 - 0.16, h - 0.24, DEPTH / 2 - 0.1));
       fluidMat = glow('#38bdf8', 1.2);
       fluid = mesh(GEO.cyl, fluidMat, 0.09, 1, 0.09, -w / 2 - 0.16, 0.3, DEPTH / 2 - 0.1); g.add(fluid);
+      // the boiler: its fire is the session's prompt cache. Bright while warm,
+      // a red ember in the last minutes, blue-grey once it has gone cold.
+      fireMat = glow('#1a1410', 1);
+      const bx = w / 2 + 0.2;
+      g.add(box(MAT.darkIron, 0.5, 0.66, 0.44, bx + 0.06, 0.42, DEPTH / 2 - 0.1), box(MAT.brass, 0.56, 0.06, 0.5, bx + 0.06, 0.78, DEPTH / 2 - 0.1), mesh(GEO.cyl, MAT.copper, 0.08, 0.8, 0.08, bx + 0.06, 1.2, DEPTH / 2 - 0.1),
+        box(MAT.brass, 0.4, 0.34, 0.03, bx + 0.06, 0.36, DEPTH / 2 + 0.125), box(fireMat, 0.32, 0.26, 0.03, bx + 0.06, 0.36, DEPTH / 2 + 0.14),
+        box(MAT.darkIron, 0.34, 0.03, 0.04, bx + 0.06, 0.31, DEPTH / 2 + 0.15), box(MAT.darkIron, 0.34, 0.03, 0.04, bx + 0.06, 0.41, DEPTH / 2 + 0.15));
     }
     const goose = makeGoose((room.id.length * 7 + room.id.charCodeAt(room.id.length - 1)) % 13);
     goose.root.position.set(0, 0.09, 0.5); goose.root.scale.setScalar(1.3); g.add(goose.root);
     goose.place(X(0.5));
     const hit = box(new THREE.MeshBasicMaterial({ visible: false }), w, h, DEPTH, 0, h / 2, 0); hit.userData.roomId = room.id; g.add(hit);
     shadows(g);
-    return { id: room.id, g, w, h, cell, wallMat, screenMat, lever, leverAxis, leverK, flaskMats, rings, beaconMat, plate, ticker, bang, fluid, fluidMat, goose, hit, X, lit: 0, line: null, state: null, born: -1, fx: 0, flash: 0, away: false, gone: false };
+    return { id: room.id, g, w, h, cell, wallMat, screenMat, lever, leverAxis, leverK, flaskMats, rings, beaconMat, plate, ticker, bang, fluid, fluidMat, fireMat, fire: 0, goose, hit, X, lit: 0, line: null, state: null, born: -1, fx: 0, flash: 0, away: false, gone: false };
   }
 
   // a point given in a room's own coordinates, in the world
@@ -966,6 +973,13 @@ export function createCity(canvas, opts = {}) {
       v.bang.visible = !!(r.needsYou || (r.state === 'error' && lit));
       if (v.bang.visible) { v.bang.userData.set('!', r.needsYou ? '#fbbf24' : '#f87171'); v.bang.position.y = v.h - 0.55 + Math.sin(t * 4) * 0.08; }
       if (v.fluid) { const pct = clamp((r.ctxPct || 0) / 100, 0.02, 1), fh = (v.h - 0.6) * pct; v.fluid.scale.y = damp(v.fluid.scale.y, fh, 3, dt); v.fluid.position.y = 0.3 + v.fluid.scale.y / 2; v.fluidMat.color.set(pct > 0.85 ? '#f87171' : pct > 0.65 ? '#fbbf24' : '#38bdf8').multiplyScalar(1.3); }
+      if (v.fireMat) {
+        const c = r.cache, on = !!(c && c.big && c.ttl === '1h'), left = on ? c.coldAt - Date.now() : 0;
+        v.fire = damp(v.fire, on ? clamp(left / 3600e3, 0, 1) : 0, 2, dt);
+        if (!on) v.fireMat.color.set('#1a1410');
+        else if (left <= 0) v.fireMat.color.set('#3d6a80').multiplyScalar(0.6);
+        else v.fireMat.color.set(left < 600e3 ? '#e0452a' : '#ff8a2a').multiplyScalar(0.55 + v.fire * 1.5 + (motion ? Math.sin(t * 9 + v.w) * 0.14 : 0));
+      }
       if (v.born >= 0) { const k = clamp((time - v.born) / 900, 0, 1), e = 1 - Math.pow(1 - k, 3); v.g.scale.set(1, Math.max(0.02, e), 1); if (k >= 1) v.born = -1; } else v.g.scale.y = 1;
       // checking out: the goose leaves by the pole the moment its work is over
       const wasLit = v.state !== null && v.state !== 'off';

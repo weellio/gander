@@ -1,5 +1,6 @@
 <script>
   import DiffView from './DiffView.svelte';
+  import { cacheView } from './cache-view.js';
   // "Needs you" triage rail — one ranked list of every session waiting on a human
   // (needs input / errored / finished), with the reason, how long it's waited, and
   // the answer keys right here so you never have to go find the terminal.
@@ -104,7 +105,11 @@
   let ctxFull = $derived(
     agents.filter((a) => typeof a.ctxPct === 'number' && a.ctxPct >= 0.85).sort((x, y) => y.ctxPct - x.ctxPct)
   );
-  let count = $derived(items.length + escalations.length + plans.length + reviews.length + limited.length + ctxFull.length + dangers.length + collisions.length + (budget?.overDaily ? 1 : 0));
+  // parked sessions whose prompt cache is about to expire (a big re-cache is coming)
+  let coldSoon = $derived(
+    agents.map((a) => ({ a, v: cacheView(a.cache, now) })).filter((x) => x.v && x.v.soon && ['idle', 'done', 'awaiting'].includes(x.a.state)).sort((x, y) => x.v.mins - y.v.mins)
+  );
+  let count = $derived(coldSoon.length + items.length + escalations.length + plans.length + reviews.length + limited.length + ctxFull.length + dangers.length + collisions.length + (budget?.overDaily ? 1 : 0));
   const KEYS = [['1', '1'], ['2', '2'], ['3', '3'], ['↑', '{UP}'], ['↓', '{DOWN}'], ['y', 'y'], ['n', 'n'], ['↵', '{ENTER}'], ['esc', '{ESC}']];
   function onKey(e) { if (e.key === 'Escape') open = false; }
 </script>
@@ -117,7 +122,7 @@
     <div class="nu-backdrop" onclick={() => (open = false)} role="presentation"></div>
     <div class="nu-panel" role="menu">
       <div class="nu-h">Needs you{#if count}<span class="dim"> · {count}</span>{/if}</div>
-      {#if !items.length && !escalations.length && !plans.length && !reviews.length && !limited.length && !ctxFull.length && !dangers.length && !collisions.length && !budget?.overDaily}
+      {#if !coldSoon.length && !items.length && !escalations.length && !plans.length && !reviews.length && !limited.length && !ctxFull.length && !dangers.length && !collisions.length && !budget?.overDaily}
         <div class="nu-empty">All clear — nothing needs you. ✨</div>
       {:else}
         {#each limited as a (a.id)}
@@ -126,6 +131,15 @@
             <div class="nu-body">
               <div class="nu-title">{label(a)} is rate limited</div>
               <div class="nu-sub">{limitName(a.limited.type)} · resets in {resetIn(a.limited.resetsAt)}</div>
+            </div>
+          </div>
+        {/each}
+        {#each coldSoon as x (x.a.id)}
+          <div class="nu-item ctx">
+            <span class="nu-ic">🧊</span>
+            <div class="nu-body">
+              <div class="nu-title">{label(x.a)} cache goes cold in {x.v.mins} min</div>
+              <div class="nu-sub">{x.v.detail} Send a prompt or /compact before then.</div>
             </div>
           </div>
         {/each}

@@ -20,6 +20,7 @@ const readline = require('readline');
 const { stateForTool, detailForTool } = require('./parser.js');
 // Reuse the shipped price table (USD per 1M tokens, keyed by model-family substring).
 const { PRICING } = require('./usage.js');
+const cacheMath = require('./cache.js');
 
 const SESSION_ID_RE = /^[\w-]+$/;
 const PROJECTS_ROOT = path.join(os.homedir(), '.claude', 'projects');
@@ -42,7 +43,7 @@ function costOf(model, u) {
   return (
     (u.input / 1e6) * r.input +
     (u.output / 1e6) * r.output +
-    (u.cacheWrite / 1e6) * r.cacheWrite +
+    cacheMath.writeCost(r, u.cacheWrite - (u.w1 || 0), u.w1 || 0) +
     (u.cacheRead / 1e6) * r.cacheRead
   );
 }
@@ -209,6 +210,7 @@ async function build(sessionId, opts = {}) {
             output: Number(msg.usage.output_tokens) || 0,
             cacheWrite: Number(msg.usage.cache_creation_input_tokens) || 0,
             cacheRead: Number(msg.usage.cache_read_input_tokens) || 0,
+            w1: cacheMath.split(msg.usage).w1,   // 1-hour share of the write
           };
           cumTokens += u.input + u.output + u.cacheWrite + u.cacheRead;
           cumCost += costOf(msg.model, u);
