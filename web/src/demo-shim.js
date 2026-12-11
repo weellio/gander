@@ -176,6 +176,8 @@ function route(p, q, method, body) {
   }
   // any write: pretend it worked, and say so
   toast(TOAST);
+  // a proposed task leaves the rail once it is queued or dropped
+  if (p === 'queue/action' && body && base && Array.isArray(base.proposals)) base.proposals = base.proposals.filter((x) => x.id !== body.id);
   if (p === 'queue') return { ok: true, demo: true, ...fx.queue };
   if (p === 'routines') return { ok: true, demo: true, ...fx.routines };
   if (p === 'templates' || p === 'templates/delete') return { ok: true, demo: true, templates: fx.configs.templates.templates };

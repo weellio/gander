@@ -328,5 +328,15 @@
   "permissions": 0,
   "rateLimit": null
  },
- "build": "demo"
+ "build": "demo",
+ "proposals": [
+  {
+   "id": 41,
+   "project": "web-shop",
+   "prompt": "A customer email says the cart total is off by a cent when a coupon and free shipping are both applied. Find the rounding bug in src/cart/total.js, fix it, and add a test with that exact basket.",
+   "doneWhen": "npm test passes",
+   "source": "claude.ai",
+   "createdAgo": 420000
+  }
+ ]
 }

@@ -248,7 +248,7 @@
     "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
     "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
     "date_added": "2026-12-10",
-    "status": "later",
-    "applied_where": "Needs write tools on a connector that is read-only today; opt-in, separate token, never Allow-once of a held command."
+    "status": "adopted",
+    "applied_where": "gander_queue_task in bridge/server.js (connectorQueue); proposed status in bridge/queue.js; Needs You card Queue it / Drop; Settings -> Claude connector -> Tasks from claude.ai and Claude Duet (off / ask / run). Reply to a waiting session was already gander_poke."
   }
 ]

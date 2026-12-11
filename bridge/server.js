@@ -269,6 +269,7 @@ function needsYouRows(now = Date.now()) {
     if (g.action === 'flag' || g.allowed || guardDismissed.has(g.id) || now - g.at > 6 * 3600e3) continue;
     add('held-command', { project: g.project, sessionId: g.sessionId, text: g.label, detail: [g.command].concat((g.detail || []).map((l) => `${l.label}: ${l.text}`)).join(' | '), since: g.at });
   }
+  try { for (const x of queue.list().items || []) if (x.status === 'proposed') add('proposed-task', { project: x.project, text: `${x.source || 'someone'} proposes a task; accept or drop it in the Gander rail`, detail: x.prompt, since: x.createdAt }); } catch (_) {}
   try { for (const x of queue.list().items || []) if (x.status === 'review') add('review', { project: x.project, text: 'finished a queued task and waits for your review', detail: x.prompt, since: x.reviewAt || x.doneAt }); } catch (_) {}
   try { for (const e of board.pendingPlans()) add('plan', { project: e.project, name: e.agent, text: 'wants a go-ahead on a plan', detail: e.text, since: e.createdAt }); } catch (_) {}
   try { for (const e of board.openEscalations()) add('escalation', { project: e.project, name: e.agent, text: 'needs a human', detail: e.text, since: e.createdAt }); } catch (_) {}
@@ -281,6 +282,12 @@ function needsYouRows(now = Date.now()) {
 // so "my api session has been idle an hour, tell it to continue" works from the
 // Claude app on a phone. Same token gate as every other remote call.
 const floorTools = [
+  {
+    name: 'gander_queue_task',
+    description: 'Queue a coding task for Claude Code on this computer: a goal for one of the user\'s projects. Gander starts it in a fresh Claude Code session when a slot is free. Depending on the user\'s setting, the task either waits for the user to accept it in the Gander dashboard first (the default) or starts on its own; the answer says which. Use it when the user, or something you noticed for them (a bug report in an email, a failing check), needs code work. Write the goal as a full instruction a developer could act on alone: what is wrong, where, and what done looks like. Call without arguments to list the projects. Check progress with gander_queue. This tool cannot approve risky commands or skip any of the user\'s checks.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'project name (folder name) or full path; omit to list the projects' }, goal: { type: 'string', description: 'the task, written as a complete instruction (max 4000 characters)' }, doneWhen: { type: 'string', description: 'optional: how to tell it is done, e.g. "npm test passes"' } }, additionalProperties: false },
+    run: async (args) => connectorQueue(args || {}),
+  },
   {
     name: 'gander_floor',
     description: 'The floor right now: every open session with state, how long it has been idle, what it last said, spend, and whether it can be poked. Sorted: needs-you first, then idle (longest first), then busy. Use this to answer "what are my agents doing / is anything stuck?".',
@@ -302,6 +309,41 @@ const floorTools = [
 const mcpRpc = mcp.createRpc(datasets.tools().concat(floorTools));
 // Remote callers need the token, and only while the connector is switched on;
 // loopback callers (Claude Code / Desktop on this machine) always may.
+// ⊕ Tasks from claude.ai / Claude Duet (gander_queue_task). cfg.mcpQueue:
+// 'off' (default) | 'ask' (lands as 'proposed': you accept it in the 🔔 rail) |
+// 'run' (queued like one you typed). Only known projects; 10 an hour at most.
+const connectorQueued = [];   // timestamps, for the hourly cap
+const mcpQueueMode = () => (['off', 'ask', 'run'].includes(cfg.mcpQueue) ? cfg.mcpQueue : 'off');
+function connectorProjects() {
+  return projects.discover().filter((p) => p.name !== 'Global (user)' && p.path && fs.existsSync(p.path)).map((p) => ({ name: path.basename(p.path), path: p.path }));
+}
+async function connectorQueue(args) {
+  const mode = mcpQueueMode();
+  if (mode === 'off') return { error: 'Queuing tasks from claude.ai is switched off on this computer. The user can turn it on in Gander: Settings → App configuration → Claude connector → Tasks from claude.ai and Claude Duet.' };
+  const list = connectorProjects();
+  const want = String(args.project || '').trim();
+  if (!want) return { projects: list.map((p) => p.name), mode: mode === 'ask' ? 'tasks wait for the user to accept them' : 'tasks start when a slot is free' };
+  const low = want.toLowerCase().replace(/[\\/]+$/, '');
+  const hits = list.filter((p) => p.name.toLowerCase() === low || p.path.toLowerCase().replace(/[\\/]+$/, '') === low);
+  if (hits.length !== 1) return { error: hits.length ? `"${want}" matches more than one project: ${hits.map((p) => p.path).join(', ')}. Use the full path.` : `No project called "${want}". Projects: ${list.map((p) => p.name).join(', ') || 'none'}` };
+  const goal = String(args.goal || '').trim();
+  if (goal.length < 12) return { error: 'Write the goal as a full instruction (at least a sentence).' };
+  const now = Date.now();
+  while (connectorQueued.length && now - connectorQueued[0] > 3600e3) connectorQueued.shift();
+  if (connectorQueued.length >= 10) return { error: 'Ten tasks came from claude.ai in the last hour. Try again later, or ask the user to queue it in Gander.' };
+  if (!isAllowedCwd(hits[0].path)) return { error: 'That folder is not a known project.' };
+  const r = queue.add({ cwd: hits[0].path, prompt: goal, doneWhen: args.doneWhen, source: 'claude.ai', proposed: mode === 'ask' });
+  if (!r.ok) return { error: r.error || 'could not queue it' };
+  connectorQueued.push(now);
+  const it = r.item;
+  console.log(`[queue] +#${it.id} from claude.ai (${it.project}, ${it.status}) ${it.prompt.slice(0, 60)}`);
+  pushFeed({ ts: now, agentId: 'queue', agent: 'task queue', project: it.project, sessionId: '', state: 'idle', log: `⊕ claude.ai ${mode === 'ask' ? 'proposed' : 'queued'} #${it.id}: ${it.prompt.slice(0, 100)}`, error: false });
+  if (mode === 'ask') {
+    osNotify('Gander — a task needs your OK', `${it.project}: ${it.prompt.slice(0, 120)}`, 'awaiting');
+    sendTelegram(`🔔 <b>${it.project}</b>: claude.ai proposes a task\n${it.prompt.replace(/[<&>]/g, '').slice(0, 400)}\nAccept or drop it in the Gander 🔔 rail.`);
+  } else setTimeout(queueTick, 400);
+  return { ok: true, id: it.id, project: it.project, status: it.status, next: mode === 'ask' ? 'Waiting for the user to accept it in the Gander dashboard. Tell them it is there.' : 'Queued. It starts when a slot is free; check gander_queue for progress.' };
+}
 // 🔌 Connector health: when claude.ai (or Duet) last reached us, and through which address.
 function noteConnectorCall(entry) {
   if (!entry || !/^ok/.test(String(entry.result || ''))) return;
@@ -350,6 +392,7 @@ function mcpConfigView() {
     stable: { hostname: cfg.cfHostname || '', tokenSet: !!cfg.cfTunnelToken },   // Cloudflare named tunnel = a fixed address; the token is never echoed
     recent: mcp.recent(),
     health: connectorHealth(),
+    queueMode: mcpQueueMode(),
     installHint: tunnel.installHint(),
     tools: mcpRpc.list.length,
     datasets: datasets.catalog().length,
@@ -2641,6 +2684,7 @@ function snapshot() {
     teams: (() => { try { return teams.readTeams(); } catch (_) { return []; } })(),
     planLimits,
    // Agent Teams on the floor (empty unless Claude wrote team files)
+    proposals: (() => { try { return (queue.list().items || []).filter((x) => x.status === 'proposed').map((x) => ({ id: x.id, project: x.project, prompt: x.prompt, doneWhen: x.doneWhen || '', source: x.source || '', createdAt: x.createdAt })); } catch (_) { return []; } })(),
     reviews: (() => { try { return (queue.list().items || []).filter((x) => x.status === 'review').map((x) => ({ id: x.id, project: x.project, cwd: x.cwd, prompt: x.prompt, branch: x.branch, gate: x.gate, reviewAt: x.reviewAt })); } catch (_) { return []; } })(),
     boardPosts: board.recent(Date.now() - 20000),   // last 20s — the floor animates a goose pinning a note
     procs: procsMod.decorate(procsMod.compact(procsCache.list), claudeSessionMap()),
@@ -3472,6 +3516,7 @@ Allow / Deny it in the dashboard rail.`);
     const body = (await readBody(req)) || {};
     if (body.enabled !== undefined) { cfg.mcpEnabled = !!body.enabled; if (cfg.mcpEnabled && !cfg.mcpToken) cfg.mcpToken = mcp.newToken(); saveConfig(); }
     if (body.regenerate) { cfg.mcpToken = mcp.newToken(); saveConfig(); }
+    if (body.queueMode !== undefined && ['off', 'ask', 'run'].includes(body.queueMode)) { cfg.mcpQueue = body.queueMode; saveConfig(); }
     if (body.cfHostname !== undefined || body.cfTunnelToken !== undefined || body.clearStable) {   // stable address: save, then reconnect on the named tunnel
       if (body.cfHostname !== undefined) cfg.cfHostname = String(body.cfHostname || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       if (body.cfTunnelToken !== undefined && String(body.cfTunnelToken).trim()) cfg.cfTunnelToken = String(body.cfTunnelToken).trim();
@@ -3781,7 +3826,7 @@ Allow / Deny it in the dashboard rail.`);
     const body = await readBody(req);
     if (!body || !body.action) return sendJson(res, 400, { error: 'action required' });
     const r = queue.action(body.id, body.action, { note: body.note });
-    if (r.ok && (body.action === 'retry' || body.action === 'approve' || body.action === 'request-changes')) setTimeout(queueTick, 400);
+    if (r.ok && (body.action === 'retry' || body.action === 'approve' || body.action === 'request-changes' || body.action === 'accept')) setTimeout(queueTick, 400);
     return sendJson(res, r.error ? 400 : 200, r);
   }
   // review-before-merge: what a held branch would land (commits · stat · patch)

@@ -105,11 +105,11 @@ const CATALOG = {
   },
   queue: {
     title: 'Task queue', kind: 'rows',
-    description: 'The task queue: each goal with its project, status (queued / running / gating / review / done / failed / cancelled), spend across attempts and timestamps. Columns: id, project, goal, status, attempts, costUSD, priorCostUSD, createdAt, startedAt, doneAt, branch, error.',
+    description: 'The task queue: each goal with its project, status (proposed = waiting for the user to accept it / queued / running / gating / review / done / failed / cancelled), who asked for it, spend across attempts and timestamps. Columns: id, project, goal, status, source (claude.ai when it came through this connector, empty when the user queued it), attempts, costUSD, priorCostUSD, createdAt, startedAt, doneAt, branch, error.',
     params: {},
     async get() {
       const q = need().queue.list();
-      return (q.items || []).map((t) => ({ id: t.id, project: t.project || '', goal: String(t.prompt || '').slice(0, 200), status: t.status, attempts: Number(t.attempts) || 1, costUSD: r2(t.costUSD), priorCostUSD: r2(t.priorCostUSD), createdAt: iso(t.createdAt), startedAt: iso(t.startedAt), doneAt: iso(t.doneAt), branch: t.branch || '', error: t.error ? String(t.error).slice(0, 200) : '' }));
+      return (q.items || []).map((t) => ({ id: t.id, project: t.project || '', goal: String(t.prompt || '').slice(0, 200), status: t.status, source: t.source || '', attempts: Number(t.attempts) || 1, costUSD: r2(t.costUSD), priorCostUSD: r2(t.priorCostUSD), createdAt: iso(t.createdAt), startedAt: iso(t.startedAt), doneAt: iso(t.doneAt), branch: t.branch || '', error: t.error ? String(t.error).slice(0, 200) : '' }));
     },
   },
   spend_by_activity: {

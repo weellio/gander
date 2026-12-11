@@ -73,6 +73,7 @@
   let escalations = $state([]);     // agents that asked for a human, via the coordination board
   let plans = $state([]);           // pending plans awaiting a go/veto
   let reviews = $state([]);         // queue branches held for review-before-merge
+  let proposals = $state([]);       // ⊕ tasks claude.ai / Duet proposed, waiting for your OK
   let dangers = $state([]);         // 🛡 commands the danger guard blocked or flagged
   let collisions = $state([]);      // ⚠ two sessions editing the same file
   let connector = $state(null);     // 🔌 the connector address changed after claude.ai last called
@@ -173,6 +174,7 @@
       escalations = d.escalations || [];
       plans = d.plans || [];
       reviews = d.reviews || [];
+      proposals = d.proposals || [];
       dangers = d.dangers || [];
       collisions = d.collisions || [];
       connector = d.connector || null;
@@ -594,7 +596,7 @@
       </div>
 
       <VoiceControl {agents} {selectedProject} onOpen={openP} onFly={flyTo} onLayout={(v) => ($layout = v)} onNewTask={() => (newTaskOpen = true)} />
-      <NeedsYou {agents} {budget} {escalations} {plans} {reviews} {dangers} {collisions} {connector} onOpen={(id) => (tileModalId = id)} onFly={flyTo} onConfig={() => openP('config')} onBoard={openBoard} />
+      <NeedsYou {agents} {budget} {escalations} {plans} {reviews} {proposals} {dangers} {collisions} {connector} onOpen={(id) => (tileModalId = id)} onFly={flyTo} onConfig={() => openP('config')} onBoard={openBoard} />
 
       <HelpPanel />
     </div>

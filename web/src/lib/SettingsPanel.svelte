@@ -722,6 +722,16 @@
               </div>
               <div class="cv-line"><span class="cv-ver mono" title="The plain URL, for the header route">plain URL · {mc.remoteUrl}</span><button class="mini" onclick={() => copyText(mc.remoteUrl)} title="copy plain URL">⧉</button></div>
             {/if}
+            {#if mc.enabled}
+              <label class="cbrow">Tasks from claude.ai and Claude Duet:
+                <select class="in" value={mc.queueMode || 'off'} onchange={(e) => saveMcp({ queueMode: e.currentTarget.value }, 'Saving…')} disabled={mcBusy}>
+                  <option value="off">Off</option>
+                  <option value="ask">Ask me first in the 🔔 rail</option>
+                  <option value="run">Queue them straight away</option>
+                </select>
+              </label>
+              <div class="tg-hint">With this on, claude.ai and Duet can send a coding task for one of your projects (tool <code>gander_queue_task</code>). It runs in a new Claude Code session, like a task you queue yourself. "Ask me first" puts each one in the 🔔 rail with <b>Queue it</b> and <b>Drop</b>. They can never allow a held risky command. At most 10 tasks an hour.</div>
+            {/if}
             {#if mc.health && mc.enabled}
               <div class="tg-status" class:adv-danger={mc.health.status === 'stale'}>
                 {#if mc.health.status === 'never'}claude.ai has not called this connector yet.

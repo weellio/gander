@@ -84,7 +84,7 @@ test('subagents / scorecards / queue / history / digest_projects: flat rows, lon
   assert.equal(sc.rows[0].avgDurationMs, 1235);
   assert.equal(sc.rows[0].sample, 'small');
   const q = await datasets.get('queue');
-  assert.deepEqual(Object.keys(q.rows[0]), ['id', 'project', 'goal', 'status', 'attempts', 'costUSD', 'priorCostUSD', 'createdAt', 'startedAt', 'doneAt', 'branch', 'error']);
+  assert.deepEqual(Object.keys(q.rows[0]), ['id', 'project', 'goal', 'status', 'source', 'attempts', 'costUSD', 'priorCostUSD', 'createdAt', 'startedAt', 'doneAt', 'branch', 'error']);
   const h = await datasets.get('history', { limit: '5' });
   assert.equal(h.rows[0].firstPrompt, 'hello');
   const dg = await datasets.get('digest_projects', { days: '3' });

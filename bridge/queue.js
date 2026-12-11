@@ -54,12 +54,15 @@ function load() {
 load();
 
 // ── public API ───────────────────────────────────────────────────────────────
-function add({ cwd, prompt, afterId, doneWhen }) {
+// source: who asked ('claude.ai' for the connector). proposed: true parks it as
+// 'proposed' until a person accepts it in the rail; nothing starts it before that.
+function add({ cwd, prompt, afterId, doneWhen, source, proposed }) {
   if (!cwd || !String(prompt || '').trim()) return { error: 'cwd and prompt required' };
   const it = {
     id: seq++, cwd: String(cwd), project: projectFromCwd(cwd), prompt: String(prompt).trim().slice(0, 4000),
-    status: 'queued', createdAt: Date.now(), startedAt: null, doneAt: null, sessionId: null, runner: null, error: null,
+    status: proposed ? 'proposed' : 'queued', createdAt: Date.now(), startedAt: null, doneAt: null, sessionId: null, runner: null, error: null,
   };
+  if (source) it.source = String(source).slice(0, 40);
   if (afterId) it.afterId = Number(afterId);   // chain: don't start until #afterId lands
   if (doneWhen && String(doneWhen).trim()) it.doneWhen = String(doneWhen).trim().slice(0, 500);   // KC2: preregistered success
   if (arguments[0].group) { it.group = String(arguments[0].group); it.candK = Number(arguments[0].candK) || 1; it.candN = Number(arguments[0].candN) || 1; it.candidate = true; }   // KC3: one of N competing attempts
@@ -70,11 +73,16 @@ function add({ cwd, prompt, afterId, doneWhen }) {
 
 function action(id, what, extra) {
   const it = items.find((x) => x.id === Number(id));
-  if (what === 'clear-done') { items = items.filter((x) => x.status === 'queued' || x.status === 'running'); save(); return { ok: true }; }
+  if (what === 'clear-done') { items = items.filter((x) => x.status === 'queued' || x.status === 'running' || x.status === 'proposed'); save(); return { ok: true }; }
   if (!it) return { error: 'no such task' };
   if (what === 'cancel') {
     if (it.status === 'running') return { error: 'already running — stop its session from the tile instead' };
-    if (it.status === 'queued') { it.status = 'cancelled'; it.doneAt = Date.now(); save(); }
+    if (it.status === 'queued' || it.status === 'proposed') { it.status = 'cancelled'; it.doneAt = Date.now(); save(); }
+    return { ok: true, item: it };
+  }
+  if (what === 'accept') {
+    if (it.status !== 'proposed') return { error: 'task is not waiting for your OK' };
+    it.status = 'queued'; it.acceptedAt = Date.now(); save();
     return { ok: true, item: it };
   }
   if (what === 'approve' || what === 'request-changes') {
@@ -86,7 +94,7 @@ function action(id, what, extra) {
     save(); return { ok: true, item: it };
   }
   if (what === 'retry') {
-    if (it.status === 'running' || it.status === 'queued' || it.status === 'gating' || it.status === 'review') return { error: 'task is not finished' };
+    if (it.status === 'running' || it.status === 'queued' || it.status === 'gating' || it.status === 'review' || it.status === 'proposed') return { error: 'task is not finished' };
     // the failed attempt's spend is real money — keep it, or a task that took three
     // tries would show only the cost of the last one
     it.priorCostUSD = (Number(it.priorCostUSD) || 0) + (Number(it.costUSD) || 0);

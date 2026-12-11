@@ -4,7 +4,7 @@
   // "Needs you" triage rail — one ranked list of every session waiting on a human
   // (needs input / errored / finished), with the reason, how long it's waited, and
   // the answer keys right here so you never have to go find the terminal.
-  let { agents = [], budget = null, escalations = [], plans = [], reviews = [], dangers = [], collisions = [], connector = null, onOpen, onFly, onConfig, onBoard } = $props();
+  let { agents = [], budget = null, escalations = [], plans = [], reviews = [], proposals = [], dangers = [], collisions = [], connector = null, onOpen, onFly, onConfig, onBoard } = $props();
   // 🛡 danger guard: a destructive command was held before it ran (or flagged)
   let guardNotes = $state({});   // id -> what the click did
   async function guardAct(id, what) {
@@ -119,7 +119,7 @@
   let coldSoon = $derived(
     agents.map((a) => ({ a, v: cacheView(a.cache, now) })).filter((x) => x.v && x.v.soon && ['idle', 'done', 'awaiting'].includes(x.a.state)).sort((x, y) => x.v.mins - y.v.mins)
   );
-  let count = $derived(coldSoon.length + items.length + escalations.length + plans.length + reviews.length + limited.length + ctxFull.length + dangers.length + collisions.length + (connector?.stale ? 1 : 0) + (budget?.overDaily ? 1 : 0));
+  let count = $derived(coldSoon.length + items.length + escalations.length + plans.length + reviews.length + proposals.length + limited.length + ctxFull.length + dangers.length + collisions.length + (connector?.stale ? 1 : 0) + (budget?.overDaily ? 1 : 0));
   const KEYS = [['1', '1'], ['2', '2'], ['3', '3'], ['↑', '{UP}'], ['↓', '{DOWN}'], ['y', 'y'], ['n', 'n'], ['↵', '{ENTER}'], ['esc', '{ESC}']];
   function onKey(e) { if (e.key === 'Escape') open = false; }
 </script>
@@ -132,7 +132,7 @@
     <div class="nu-backdrop" onclick={() => (open = false)} role="presentation"></div>
     <div class="nu-panel" role="menu">
       <div class="nu-h">Needs you{#if count}<span class="dim"> · {count}</span>{/if}</div>
-      {#if !coldSoon.length && !items.length && !escalations.length && !plans.length && !reviews.length && !limited.length && !ctxFull.length && !dangers.length && !collisions.length && !connector?.stale && !budget?.overDaily}
+      {#if !coldSoon.length && !items.length && !escalations.length && !plans.length && !reviews.length && !proposals.length && !limited.length && !ctxFull.length && !dangers.length && !collisions.length && !connector?.stale && !budget?.overDaily}
         <div class="nu-empty">All clear — nothing needs you. ✨</div>
       {:else}
         {#each limited as a (a.id)}
@@ -231,6 +231,21 @@
               <div class="nu-sub">{co.sessions.map((s) => (s.name || s.project) + (s.project && s.name && s.name !== s.project ? ' (' + s.project + ')' : '') + (co.sessions.filter((o) => (o.name || o.project) === (s.name || s.project)).length > 1 ? ' #' + String(s.sessionId || '').slice(0, 4) : '')).join(' · ')}</div>
               <div class="nu-sub dim">One may have overwritten the other's change. Check the file before either commits.</div>
               <div class="nu-keys"><button class="kk" onclick={() => collisionAck(co.key)}>Got it</button></div>
+            </div>
+          </div>
+        {/each}
+        {#each proposals as pr (pr.id)}
+          <div class="nu-item plan">
+            <span class="nu-ic">⊕</span>
+            <div class="nu-body">
+              <div class="nu-title">{pr.source || 'Someone'} proposes a task<span class="nu-proj">{pr.project}</span><span class="nu-age">{agoText(pr.createdAt)}</span></div>
+              <div class="nu-sub">{pr.prompt}</div>
+              {#if pr.doneWhen}<div class="nu-sub dim">Done when: {pr.doneWhen}</div>{/if}
+              <div class="nu-sub dim">It runs in a new Claude Code session in this project once you queue it.</div>
+              <div class="nu-keys">
+                <button class="kk allow" onclick={() => reviewAct(pr.id, 'accept')}>✓ Queue it</button>
+                <button class="kk deny" onclick={() => reviewAct(pr.id, 'cancel')}>✕ Drop</button>
+              </div>
             </div>
           </div>
         {/each}
