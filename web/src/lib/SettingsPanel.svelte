@@ -141,6 +141,7 @@
   let advOpen = $state(false); let advStatus = $state(''); let advRestart = $state(false); let advRestarting = $state(false);
   let adv = $state({ stallMinutes: 0, burnAlert: 0, longRunMinutes: 0, autoRetire: true, retireDoneSec: 0, retireClosedSec: 0, retireIdleSec: 0, retireStaleActiveSec: 0, testCmd: '', codex: false, allowRemote: false, fleetIntervalMs: 0, lessonMinCount: 3, ollamaUrl: '', lmstudioUrl: '', gameNames: '' });
   // 🌙 quiet hours: held alerts, critical kinds still get through
+  const agoShort = (ts) => { if (!ts) return '?'; const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
   let quiet = $state({ enabled: false, start: '23:00', end: '08:00', critical: ['runaway', 'danger'] });
   const QUIET_KINDS = [['runaway', '💸 Runaway cost'], ['danger', '🛡 Blocked risky command'], ['error', '⚠ Errors'], ['permission', '🔔 Permission prompts'], ['awaiting', '🔔 A session needs you'], ['collision', '⚠ File collisions'], ['done', '✅ Finished tasks'], ['limit', '⏱ Plan limits']];
   function toggleCritical(k) { quiet.critical = quiet.critical.includes(k) ? quiet.critical.filter((x) => x !== k) : [...quiet.critical, k]; }
@@ -185,6 +186,7 @@
       ctxAlertPct: j.ctxAlertPct === undefined ? 0.85 : Number(j.ctxAlertPct) || 0,
       usageAlertPct: j.usageAlertPct === undefined ? 90 : Number(j.usageAlertPct) || 0,
       coldMinK: j.coldMinK === undefined ? 100 : Number(j.coldMinK) || 0, coldCompact: !!j.coldCompact, coldCompactK: Number(j.coldCompactK) || 200,
+      lullEnabled: j.lullEnabled !== false, lullSeconds: Number(j.lullSeconds) || 60, lullMaxMinutes: Number(j.lullMaxMinutes) || 10, lullHeld: Number(j.lullHeld) || 0,
       lessonMinCount: Number(j.lessonMinCount) || 3,
       ollamaUrl: j.ollamaUrl || '', lmstudioUrl: j.lmstudioUrl || '', gameNames: j.gameNames || '',
     };
@@ -212,6 +214,7 @@
       ctxAlertPct: (Number(advCtxPctUI) || 0) / 100,
       usageAlertPct: Number(adv.usageAlertPct) || 0,
       coldMinK: Number(adv.coldMinK) || 0, coldCompact: !!adv.coldCompact, coldCompactK: Number(adv.coldCompactK) || 200,
+      lullEnabled: !!adv.lullEnabled, lullSeconds: Number(adv.lullSeconds) || 60, lullMaxMinutes: Number(adv.lullMaxMinutes) || 10,
       lessonMinCount: Math.max(2, Number(adv.lessonMinCount) || 3),
       ollamaUrl: String(adv.ollamaUrl || '').trim(), lmstudioUrl: String(adv.lmstudioUrl || '').trim(), gameNames: String(adv.gameNames || ''),
       quietHours: { enabled: !!quiet.enabled, start: quiet.start, end: quiet.end, critical: quiet.critical },
@@ -719,6 +722,13 @@
               </div>
               <div class="cv-line"><span class="cv-ver mono" title="The plain URL, for the header route">plain URL · {mc.remoteUrl}</span><button class="mini" onclick={() => copyText(mc.remoteUrl)} title="copy plain URL">⧉</button></div>
             {/if}
+            {#if mc.health && mc.enabled}
+              <div class="tg-status" class:adv-danger={mc.health.status === 'stale'}>
+                {#if mc.health.status === 'never'}claude.ai has not called this connector yet.
+                {:else if mc.health.status === 'stale'}The address changed {agoShort(mc.health.urlChangedAt)} ago, after claude.ai last called ({agoShort(mc.health.lastCallAt)} ago). Copy the URL above into claude.ai → Settings → Connectors.
+                {:else}Last call from claude.ai: {agoShort(mc.health.lastCallAt)} ago{mc.health.lastRpc ? ' (' + mc.health.lastRpc + ')' : ''}.{/if}
+              </div>
+            {/if}
             {#if mcStatus}<div class="tg-status">{mcStatus}</div>{/if}
             <details class="cv-out"><summary>{mc.stable?.tokenSet ? `Fixed address: ${mc.stable.hostname} (Cloudflare named tunnel)` : 'Fixed address (optional): stop re-pasting after restarts'}</summary>
               <div class="tg-hint">A quick tunnel gets a new hostname on every start. A <b>Cloudflare named tunnel</b> is free and keeps one hostname forever; it needs a domain whose DNS is on Cloudflare. One time, about 3 minutes: Cloudflare dashboard → Zero Trust → Networks → Tunnels → <i>Create a tunnel</i> → Cloudflared → name it <code>gander</code> → copy the token from the install command (the long string after <code>--token</code>) → <i>Public hostname</i>: subdomain <code>gander</code>, service <code>HTTP</code> → <code>localhost:3131</code> → Save. Then paste both here; the connector URL in claude.ai becomes <code>https://gander.yourdomain.com/mcp/…</code> and never changes again.</div>
@@ -812,6 +822,12 @@
           <label class="cbrow"><input type="checkbox" bind:checked={quiet.enabled} /> Hold alerts from <input class="in num wide-num" type="time" bind:value={quiet.start} /> to <input class="in num wide-num" type="time" bind:value={quiet.end} /></label>
           <div class="tg-hint">Telegram, Slack, desktop pop-ups and the ambient light stay quiet in that window (it can run past midnight). Everything still lands in the 🔔 rail, and the "while you were away" card sums it up when you're back. Always let these through:</div>
           <div class="quietkinds">{#each QUIET_KINDS as [k, label] (k)}<label class="cbrow"><input type="checkbox" checked={quiet.critical.includes(k)} onchange={() => toggleCritical(k)} /> {label}</label>{/each}</div>
+
+          <div class="adv-group">🤫 Wait for a quiet moment</div>
+          <label class="cbrow"><input type="checkbox" bind:checked={adv.lullEnabled} /> Hold low-priority alerts while I'm typing prompts</label>
+          <label class="cbrow">Send them after <input class="in num" type="number" min="15" max="600" bind:value={adv.lullSeconds} /> seconds with no new prompt</label>
+          <label class="cbrow">Never hold one longer than <input class="in num" type="number" min="1" max="60" bind:value={adv.lullMaxMinutes} /> minutes</label>
+          <div class="tg-hint">Low priority: a session finished, went idle, context or plan nearly full. Held ones arrive together as one pop-up. Questions, permissions, held commands, runaway cost, errors and same-file edits always arrive at once.{#if adv.lullHeld} Holding {adv.lullHeld} now.{/if}</div>
 
           <div class="adv-group">Remote access</div>
           <label class="cbrow"><input type="checkbox" bind:checked={adv.allowRemote} /> Allow remote</label>

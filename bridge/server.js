@@ -45,6 +45,9 @@ const setupcheck = require('./setupcheck.js');
 const gpu = require('./gpu.js');
 const collisions = require('./collisions.js');
 const quiet = require('./quiet.js');
+const lull = require('./lull.js');
+const planshare = require('./planshare.js');
+const guardDetail = require('./guard-detail.js');
 const away = require('./away.js');
 const ctxbreak = require('./ctxbreak.js');
 const guard = require('./guard.js');
@@ -234,7 +237,45 @@ datasets.init({
   getAgents: () => Array.from(agents.values()),
   priceFor: (m) => usage.rateFor(m, cfg.pricing || {}),
   feeds: (sid) => mod.forSession(sid),
+  needsYou: () => needsYouRows(),
+  planShare: () => planshare.report(planShare),
+  wake: async () => {
+    const u = await usage.summaryAsync();
+    const now = Date.now();
+    const open = new Map();
+    for (const a of agents.values()) { if (a.root && !a.closed) { const sid = sidOf(a); if (sid) open.set(sid, { id: a.id, name: a.name || a.project || '', state: a.state }); } }
+    return cacheMath.wakeList(u.bySession, { now, days: 2, perPct: planUsdPerPct(u, now), open });
+  },
 });
+// Everything waiting on a person, one row each, oldest first: the 🔔 rail as data
+// (for the connector, so claude.ai or Claude Duet can say what needs you).
+function needsYouRows(now = Date.now()) {
+  const rows = [];
+  const add = (kind, o) => rows.push({ kind, project: o.project || '', name: o.name || '', sessionId: o.sessionId || '', text: String(o.text || '').slice(0, 300), detail: String(o.detail || '').slice(0, 600), since: o.since || null });
+  let perms = [];
+  try { perms = dispatch.pendingList().concat(hookPermPendingList()); } catch (_) {}
+  const permBySid = new Map();
+  for (const pm of perms) if (pm.sessionId && !permBySid.has(pm.sessionId)) permBySid.set(pm.sessionId, pm);
+  for (const a of agents.values()) {
+    if (!a.root || a.closed || a.retiring) continue;
+    const sid = sidOf(a) || '';
+    const pm = permBySid.get(sid);
+    const base = { project: a.project, name: a.name, sessionId: sid };
+    if (pm) add('permission', { ...base, text: `wants to run ${pm.tool || 'a tool'}`, detail: pm.detail || '', since: pm.ts || a.updatedAt });
+    else if (a.state === 'awaiting') add('question', { ...base, text: a.awaitMsg || 'is waiting for your answer', since: a.updatedAt });
+    else if (a.state === 'error') add('error', { ...base, text: a.log || 'hit an error', since: a.updatedAt });
+  }
+  for (const g of guardLog) {
+    if (g.action === 'flag' || g.allowed || guardDismissed.has(g.id) || now - g.at > 6 * 3600e3) continue;
+    add('held-command', { project: g.project, sessionId: g.sessionId, text: g.label, detail: [g.command].concat((g.detail || []).map((l) => `${l.label}: ${l.text}`)).join(' | '), since: g.at });
+  }
+  try { for (const x of queue.list().items || []) if (x.status === 'review') add('review', { project: x.project, text: 'finished a queued task and waits for your review', detail: x.prompt, since: x.reviewAt || x.doneAt }); } catch (_) {}
+  try { for (const e of board.pendingPlans()) add('plan', { project: e.project, name: e.agent, text: 'wants a go-ahead on a plan', detail: e.text, since: e.createdAt }); } catch (_) {}
+  try { for (const e of board.openEscalations()) add('escalation', { project: e.project, name: e.agent, text: 'needs a human', detail: e.text, since: e.createdAt }); } catch (_) {}
+  try { for (const c of collisionTracker.active(now)) if (!collisionDismissed.has(c.key)) add('collision', { project: (c.sessions[0] || {}).project, text: `${c.sessions.length} sessions edited the same file`, detail: c.file, since: c.lastAt }); } catch (_) {}
+  try { const h = connectorHealth(now); if (h.status === 'stale') add('connector', { text: 'the connector address changed; claude.ai still has the old one', detail: `${h.url}/mcp`, since: h.urlChangedAt }); } catch (_) {}
+  return rows.sort((x, y) => (x.since || 0) - (y.since || 0));
+}
 // Two tools on top of the datasets: `gander_floor` (the snapshot with idle times)
 // and `gander_poke` — the one tool that ACTS: it sends a message into a session,
 // so "my api session has been idle an hour, tell it to continue" works from the
@@ -261,13 +302,28 @@ const floorTools = [
 const mcpRpc = mcp.createRpc(datasets.tools().concat(floorTools));
 // Remote callers need the token, and only while the connector is switched on;
 // loopback callers (Claude Code / Desktop on this machine) always may.
-const mcpHandle = mcp.mount({ rpc: mcpRpc, getToken: () => (cfg.mcpEnabled && cfg.mcpToken ? String(cfg.mcpToken) : ''), readBody: (req) => readBody(req), sendJson: (res, code, obj) => sendJson(res, code, obj) });
+// 🔌 Connector health: when claude.ai (or Duet) last reached us, and through which address.
+function noteConnectorCall(entry) {
+  if (!entry || !/^ok/.test(String(entry.result || ''))) return;
+  const prev = cfg.mcpLastCall || {};
+  cfg.mcpLastCall = { at: entry.at, url: cfg.mcpLastUrl || '', rpc: entry.rpc || prev.rpc || '' };
+  if (!prev.at || entry.at - prev.at > 60000 || prev.url !== cfg.mcpLastUrl) saveConfig();
+}
+function connectorHealth(now = Date.now()) {
+  const lc = cfg.mcpLastCall || null;
+  const url = (tunnel.status().url || '');
+  if (!cfg.mcpEnabled) return { status: 'off', lastCallAt: lc ? lc.at : null, urlChangedAt: cfg.mcpUrlChangedAt || null };
+  if (!lc || !lc.at) return { status: 'never', lastCallAt: null, urlChangedAt: cfg.mcpUrlChangedAt || null, url };
+  const stale = !!(lc.url && url && lc.url !== url);
+  return { status: stale ? 'stale' : 'ok', lastCallAt: lc.at, lastRpc: lc.rpc || '', urlChangedAt: cfg.mcpUrlChangedAt || null, url, oldUrl: stale ? lc.url : '' };
+}
+const mcpHandle = mcp.mount({ onCall: noteConnectorCall, rpc: mcpRpc, getToken: () => (cfg.mcpEnabled && cfg.mcpToken ? String(cfg.mcpToken) : ''), readBody: (req) => readBody(req), sendJson: (res, code, obj) => sendJson(res, code, obj) });
 // The tunnel came up (or came back) with an address: remember it and tell the
 // person when it changed, since claude.ai keeps the old one until re-pasted.
 function onTunnelUrl(u) {
   if (!u || u === cfg.mcpLastUrl) return;
   const first = !cfg.mcpLastUrl;
-  cfg.mcpLastUrl = u; saveConfig();
+  cfg.mcpLastUrl = u; if (!first) cfg.mcpUrlChangedAt = Date.now(); saveConfig();
   const msg = first ? `🔌 Gander connector is reachable at ${u}/mcp` : `🔌 Gander connector address changed: ${u}/mcp — paste the new one into claude.ai`;
   try { pushFeed({ ts: Date.now(), agentId: 'connector', agent: 'connector', project: '', sessionId: '', state: 'idle', log: msg, error: false }); } catch (_) {}
   if (!first) { try { osNotify('Gander — connector address changed', `${u}/mcp · update the custom connector in claude.ai`); } catch (_) {} }
@@ -293,6 +349,7 @@ function mcpConfigView() {
     autoTunnel: !!cfg.mcpTunnel,
     stable: { hostname: cfg.cfHostname || '', tokenSet: !!cfg.cfTunnelToken },   // Cloudflare named tunnel = a fixed address; the token is never echoed
     recent: mcp.recent(),
+    health: connectorHealth(),
     installHint: tunnel.installHint(),
     tools: mcpRpc.list.length,
     datasets: datasets.catalog().length,
@@ -454,18 +511,31 @@ const costSamples = new Map();   // sessionId -> { cost, ts, ema, streak }
 // conversation on its next prompt. The tile counts down to that moment, the
 // feed says so once, and (if switched on) Gander compacts the session first.
 let planRate = null;             // last good USD per percent of the 5-hour window
-function planUsdPerPct(u, now) {
-  let pct = null, resetsAt = 0;
-  if (planLimits && planLimits.fiveHour && now - planLimits.at < 15 * 60e3) {
-    pct = planLimits.fiveHour.pct; resetsAt = planLimits.fiveHour.resetsAt;
-  } else {
-    for (const a of agents.values()) {
-      if (!a.root) continue;
-      const f = mod.forSession(sidOf(a), now);
-      const r = f && f.live && (f.rateLimits || []).find((x) => x.kind === 'five_hour');
-      if (r) { pct = r.percentUsed; resetsAt = r.resetsAt; break; }
-    }
+// The 5-hour plan percent: the status line's figure, else any session's live mod feed.
+function planPctNow(now) {
+  if (planLimits && planLimits.fiveHour && now - planLimits.at < 15 * 60e3) return { pct: planLimits.fiveHour.pct, resetsAt: planLimits.fiveHour.resetsAt };
+  for (const a of agents.values()) {
+    if (!a.root) continue;
+    const f = mod.forSession(sidOf(a), now);
+    const r = f && f.live && (f.rateLimits || []).find((x) => x.kind === 'five_hour');
+    if (r) return { pct: r.percentUsed, resetsAt: r.resetsAt };
   }
+  return { pct: null, resetsAt: 0 };
+}
+// 🧮 Who used the window (planshare.js): kept on disk so a restart keeps the window's history.
+const PLANSHARE_FILE = path.join(__dirname, 'aoc-planshare.json');
+const planShare = planshare.create();
+try { const j = JSON.parse(fs.readFileSync(PLANSHARE_FILE, 'utf8')); if (Array.isArray(j.samples)) planShare.samples = j.samples; if (Array.isArray(j.rates)) planShare.rates = j.rates; } catch (_) {}
+function samplePlanShare(u, now) {
+  const { pct, resetsAt } = planPctNow(now);
+  const spend = u && u.totals && Number(u.totals.costUSD);
+  if (pct == null || !Number.isFinite(spend)) return;
+  if (planshare.feed(planShare, { t: now, pct: Number(pct), resetsAt: cacheMath.toMs(resetsAt), spend })) {
+    try { fs.writeFileSync(PLANSHARE_FILE, JSON.stringify(planShare)); } catch (_) {}
+  }
+}
+function planUsdPerPct(u, now) {
+  const { pct, resetsAt } = planPctNow(now);
   const v = cacheMath.usdPerPct({ pct, resetsAt, spend: u && u.spend, window5hUSD: u && u.window5h && u.window5h.costUSD, now });
   if (v) planRate = v;
   return planRate;
@@ -519,6 +589,7 @@ async function sampleBurn() {
     try { queue.setCosts(u.bySession); } catch (_) {}   // 💲 cost per queue task
     const now = Date.now();
     const perPct = planUsdPerPct(u, now);
+    try { samplePlanShare(u, now); } catch (_) {}
     for (const a of agents.values()) {
       if (a.costManual) continue;                       // explicit override (e.g. demo) wins
       // Cost is tracked per SESSION (one transcript). A sub-agent's sessionId is its
@@ -631,6 +702,24 @@ function quietAllows(channel, kind) {
   if (!ok) { quietHeld.push({ at: Date.now(), channel, kind }); if (quietHeld.length > 2000) quietHeld.splice(0, quietHeld.length - 2000); }
   return ok;
 }
+// 🤫 Quiet moment (lull.js): low-priority alerts wait while you are typing prompts.
+const lullState = lull.create();
+const lullCfg = () => lull.normalize(cfg);
+function lullHolds(item) {
+  const now = Date.now();
+  if (!lull.shouldHold(lullState, item.kind, lullCfg(), now)) return false;
+  lull.hold(lullState, item, now);
+  return true;
+}
+function lullFlush() {
+  const items = lull.due(lullState, lullCfg(), Date.now());
+  if (!items.length) return;
+  const desk = items.filter((x) => x.channel === 'desktop');
+  if (desk.length) { const c = lull.combineDesktop(desk); osNotify(c.title, c.message, 'done', { bypassLull: true }); }
+  for (const x of items) if (x.channel === 'chat') sendTelegram(x.text, x.cb, { bypassLull: true });
+  console.log(`[lull] delivered ${items.length} held alert(s)`);
+}
+setInterval(lullFlush, 5000);
 function alertKind(text) {
   const t = String(text || '');
   if (t.startsWith('💸')) return 'runaway';
@@ -667,8 +756,9 @@ function tgReact(messageId, emoji) {
   req.end(data);
 }
 const sendTelegramRaw = (text, cb) => sendTelegram(text, cb);
-function sendTelegram(text, cb) {
+function sendTelegram(text, cb, opts) {
   const alerty = ALERTY.test(String(text));
+  if (alerty && !(opts && opts.bypassLull) && lullHolds({ channel: 'chat', kind: alertKind(text), text, cb })) return;
   if (alerty && quietAllows('slack', alertKind(text))) sendSlack(text);   // fires even with no Telegram configured
   if (!tg.token || !tg.chat) { if (cb) cb(null); return; }
   if (alerty && !quietAllows('telegram', alertKind(text))) { if (cb) cb(null); return; }
@@ -1566,11 +1656,14 @@ function guardCheck(body, project) {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), project, sessionId: body.session_id,
     command: cmd.slice(0, 300), label: c.label, level: c.level, rule: c.rule, action: hold ? (how === 'ask' ? 'ask' : 'block') : 'flag', passKey,
   };
+  // what it would touch: folder, deleted paths + file counts, push target, publish, outside hosts
+  if (hold) { try { entry.detail = guardDetail.describe({ tool: body.tool_name, command: ti.command, cwd: body.cwd }).lines; } catch (_) {} }
   guardLog.unshift(entry); if (guardLog.length > 300) guardLog.length = 300;
   pushFeed({ ts: entry.at, agentId: 'guard', agent: 'danger guard', project, sessionId: body.session_id, state: hold ? 'error' : 'idle', log: (hold ? '🛡 held: ' : '🛡 flagged: ') + entry.command.slice(0, 120), error: hold });
   if (hold) {
     osNotify('Gander — blocked a risky command', project + ': ' + c.label, 'danger');
-    sendTelegram(`🛡 <b>${project}</b>: held a risky command\n${c.label}\n<code>${entry.command.replace(/[<&>]/g, '').slice(0, 300)}</code>\nAllow once in the Gander rail if you meant it.`);
+    const det = (entry.detail || []).filter((l) => l.label !== 'Runs in').map((l) => `${l.label}: ${String(l.text).replace(/[<&>]/g, '')}`).join('\n');
+    sendTelegram(`🛡 <b>${project}</b>: held a risky command\n${c.label}\n<code>${entry.command.replace(/[<&>]/g, '').slice(0, 300)}</code>${det ? '\n' + det.slice(0, 600) : ''}\nAllow once in the Gander rail if you meant it.`);
   }
   console.log(`[guard] ${entry.action} (${c.level}/${c.rule}) ${project}: ${cmd.slice(0, 100)}`);
   if (!hold) return null;
@@ -2004,11 +2097,12 @@ function pickAmbient(a) { const o = {}; for (const k of AMBIENT_EVENTS) { const 
 // Bridge-native OS toast — zero-dep, cross-platform. Fires even with no browser open,
 // so a terminal user (e.g. living in `claude agents`) still gets pinged when they walk
 // away. Strings are sanitised before they reach the shell.
-function osNotify(title, message, kind) {
+function osNotify(title, message, kind, opts) {
   const k = kind || (/runaway/i.test(title) ? 'runaway' : /permission/i.test(title) ? 'permission' : /error/i.test(title) ? 'error'
-    : /needs you|quiet mid-goal/i.test(title) ? 'awaiting' : /same file|collision/i.test(title) ? 'collision' : /blocked|risky/i.test(title) ? 'danger'
+    : /needs you|quiet mid-goal|needs a human/i.test(title) ? 'awaiting' : /same file|collision/i.test(title) ? 'collision' : /blocked|risky/i.test(title) ? 'danger'
     : /limit|context/i.test(title) ? 'limit' : 'done');
   if (!quietAllows('desktop', k)) return;
+  if (!(opts && opts.bypassLull) && lullHolds({ channel: 'desktop', kind: k, title, message })) return;
   try {
     const clean = (s, n) => String(s == null ? '' : s).replace(/["'`$%\r\n]/g, ' ').slice(0, n);
     const t = clean(title, 70) || 'Gander', m = clean(message, 180);
@@ -2540,6 +2634,7 @@ function snapshot() {
     board: board.summary(),
     escalations: board.openEscalations(),
     collisions: collisionTracker.active(Date.now()).filter((c) => !collisionDismissed.has(c.key)),
+    connector: (() => { try { const h = connectorHealth(); return h.status === 'stale' ? { stale: true, urlChangedAt: h.urlChangedAt, lastCallAt: h.lastCallAt } : null; } catch (_) { return null; } })(),
     // only HELD commands need you; a flagged one already ran, so it lives in the Safety panel and the feed
     dangers: guardLog.filter((g) => g.action !== 'flag' && !guardDismissed.has(g.id) && Date.now() - g.at < 6 * 3600e3).slice(0, 20).map(({ passKey, ...g }) => g),
     plans: board.pendingPlans(),
@@ -2998,6 +3093,8 @@ ${String((body.tool_input && (body.tool_input.command || body.tool_input.file_pa
 Allow / Deny it in the dashboard rail.`);
     }
     const project = projectFromCwd(body.cwd);
+    // you typed a prompt: low-priority alerts wait for a quiet moment (Gander's own nudges and system notes don't count)
+    if (body.hook_event_name === 'UserPromptSubmit' && !/^\s*(<|Gander[:\s])/.test(String(body.prompt || ''))) lull.note(lullState, Date.now());
     try { noteEdit(body, project); } catch (e) { console.error('[collision]', e && e.message); }
     try { linkFork(body); } catch (_) {}
     try { notePermission(body, project); } catch (_) {}
@@ -3769,6 +3866,7 @@ Allow / Deny it in the dashboard rail.`);
         sessions: cacheMath.wakeList(u.bySession, { now, days: 7, perPct, open }),
         week: cacheMath.wakeTotals(u.byDay, 7, perPct),
         planPriced: !!perPct, minK: coldCfg().minK, generatedAt: now,
+        planShare: planshare.report(planShare),
       });
     } catch (e) { return sendJson(res, 500, { error: e.message }); }
   }
@@ -4153,6 +4251,7 @@ Allow / Deny it in the dashboard rail.`);
     longRunMinutes: Number(cfg.longRunMinutes) || 0,
     ctxAlertPct: cfg.ctxAlertPct === undefined ? 0.85 : Number(cfg.ctxAlertPct) || 0,
     coldMinK: coldCfg().minK, coldCompact: coldCfg().compact, coldCompactK: coldCfg().compactK,
+    lullEnabled: lullCfg().enabled, lullSeconds: lullCfg().seconds, lullMaxMinutes: lullCfg().maxMinutes, lullHeld: lullState.held.length,
     usageAlertPct: cfg.usageAlertPct === undefined ? 90 : Number(cfg.usageAlertPct) || 0,
     lessonMinCount: Number(cfg.lessonMinCount) >= 2 ? Number(cfg.lessonMinCount) : 3,
     ollamaUrl: String(cfg.ollamaUrl || ''), lmstudioUrl: String(cfg.lmstudioUrl || ''), gameNames: gameNamesCfg().join(', '),
@@ -4191,6 +4290,9 @@ Allow / Deny it in the dashboard rail.`);
     if (body.coldMinK !== undefined) cfg.coldMinK = num(body.coldMinK, 0, 2000, 100);
     if (body.coldCompact !== undefined) cfg.coldCompact = !!body.coldCompact;
     if (body.coldCompactK !== undefined) cfg.coldCompactK = num(body.coldCompactK, 20, 2000, 200);
+    if (body.lullEnabled !== undefined) cfg.lullEnabled = !!body.lullEnabled;
+    if (body.lullSeconds !== undefined) cfg.lullSeconds = num(body.lullSeconds, 15, 600, 60);
+    if (body.lullMaxMinutes !== undefined) cfg.lullMaxMinutes = num(body.lullMaxMinutes, 1, 60, 10);
     if (body.usageAlertPct !== undefined) cfg.usageAlertPct = num(body.usageAlertPct, 0, 100, 90);
     if (body.lessonMinCount !== undefined) cfg.lessonMinCount = num(body.lessonMinCount, 2, 50, 3);
     if (body.quietHours !== undefined && body.quietHours && typeof body.quietHours === 'object') cfg.quietHours = quiet.normalize(body.quietHours);

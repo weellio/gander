@@ -116,7 +116,7 @@ function gate({ origin, remoteAddress, pathToken, authHeader, headerToken, token
 
 // Mount on the bridge's request handler. `getToken()` reads the current token.
 // Returns true when the request was for the MCP endpoint (handled), false otherwise.
-function mount({ rpc, getToken, readBody, sendJson }) {
+function mount({ rpc, getToken, readBody, sendJson, onCall }) {
   return async function handle(req, res, url) {
     const m = /^\/mcp(?:\/([A-Za-z0-9_-]{16,}))?\/?$/.exec(url);
     if (!m) return false;
@@ -128,8 +128,9 @@ function mount({ rpc, getToken, readBody, sendJson }) {
     const remoteAddress = forwarded || (hostLoop ? (req.socket && req.socket.remoteAddress) : 'proxied');
     const g = gate({ origin: req.headers.origin, remoteAddress, pathToken, authHeader: req.headers.authorization, headerToken: req.headers['x-gander-token'], token: getToken() });
     const remote = remoteAddress !== (req.socket && req.socket.remoteAddress) || !hostLoop;
+    let entry = null;
     if (remote) {
-      const entry = { at: Date.now(), method: req.method, path: url.replace(/\/mcp\/[^/]+/, '/mcp/<token>'), from: remoteAddress, ua: String(req.headers['user-agent'] || '').slice(0, 60), origin: req.headers.origin || '', auth: req.headers.authorization ? (/^Bearer /i.test(req.headers.authorization) ? 'bearer' : 'other') : '', xToken: !!req.headers['x-gander-token'], result: g.ok ? 'ok via ' + g.via : `${g.status} ${g.error}` };
+      entry = { at: Date.now(), method: req.method, path: url.replace(/\/mcp\/[^/]+/, '/mcp/<token>'), from: remoteAddress, ua: String(req.headers['user-agent'] || '').slice(0, 60), origin: req.headers.origin || '', auth: req.headers.authorization ? (/^Bearer /i.test(req.headers.authorization) ? 'bearer' : 'other') : '', xToken: !!req.headers['x-gander-token'], result: g.ok ? 'ok via ' + g.via : `${g.status} ${g.error}` };
       remember(entry);
       console.log(`[mcp] ${entry.method} ${entry.path} from ${entry.from} ua=${entry.ua.slice(0, 40)} origin=${entry.origin || '-'} auth=${entry.auth || 'no'} x-gander-token=${entry.xToken ? 'yes' : 'no'} -> ${entry.result}`);
     }
@@ -144,9 +145,10 @@ function mount({ rpc, getToken, readBody, sendJson }) {
 
     const body = await readBody(req);
     if (!body) { sendJson(res, 400, rpcError(null, -32700, 'Parse error')); return true; }
-    if (remote && RECENT[0] && body && typeof body === 'object') RECENT[0].rpc = String(body.method || (body.result !== undefined || body.error !== undefined ? 'response' : '?'));
+    if (entry && body && typeof body === 'object') entry.rpc = String(body.method || (body.result !== undefined || body.error !== undefined ? 'response' : '?'));
     const answer = await rpc.handle(body);
-    if (remote && RECENT[0]) RECENT[0].status = answer === null ? 202 : (answer.error ? 'rpc error ' + answer.error.code : 200);
+    if (entry) entry.status = answer === null ? 202 : (answer.error ? 'rpc error ' + answer.error.code : 200);
+    if (entry && onCall) { try { onCall(entry); } catch (_) {} }
     if (answer === null) { res.writeHead(202); res.end(); return true; }
     sendJson(res, 200, answer);
     return true;

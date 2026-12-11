@@ -77,6 +77,11 @@ describe('danger guard hold', () => {
     const r = await call(port, 'POST', '/api/hook', pretool('gsess', 'git push --force origin main'));
     const gid = r.json.guardPending && r.json.guardPending.id;
     assert.ok(gid, JSON.stringify(r.json));
+    // the card says where it runs and what the push would overwrite
+    const held = (await call(port, 'GET', '/api/safety')).json.guard.recent.find((g) => g.id === gid);
+    assert.ok(held && Array.isArray(held.detail), JSON.stringify(held));
+    assert.ok(held.detail.some((l) => l.label === 'Runs in' && l.text === 'D:/proj-g'), JSON.stringify(held.detail));
+    assert.ok(held.detail.some((l) => l.label === 'Overwrites' && /^origin, branch main$/.test(l.text)), JSON.stringify(held.detail));
     const waiting = call(port, 'GET', '/api/guard/wait?id=' + gid);
     await new Promise((res) => setTimeout(res, 200));
     await call(port, 'POST', '/api/guard/dismiss', { id: gid });

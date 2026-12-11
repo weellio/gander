@@ -34,7 +34,7 @@ function load() {
 //   fooAgo   -> foo (epoch ms, or fooAt for created/runStart/updated/done/...)
 //   fooAgoMs -> foo (ISO string)
 //   dayAgo   -> date "YYYY-MM-DD"
-const AT_KEYS = { createdAgo: 'createdAt', runStartAgo: 'runStartAt', updatedAgo: 'updatedAt', startedAgo: 'startedAt', endedAgo: 'endedAt', doneAgo: 'doneAt', lastRunAgo: 'lastRunAt', atAgo: 'at', tsAgo: 'ts', lastAgo: 'lastAt', lastUsedAgo: 'lastUsed', lastActiveAgo: 'lastActive' };
+const AT_KEYS = { createdAgo: 'createdAt', runStartAgo: 'runStartAt', updatedAgo: 'updatedAt', startedAgo: 'startedAt', endedAgo: 'endedAt', doneAgo: 'doneAt', lastRunAgo: 'lastRunAt', atAgo: 'at', tsAgo: 'ts', lastAgo: 'lastAt', lastUsedAgo: 'lastUsed', lastActiveAgo: 'lastActive', sinceAgo: 'since' };
 function dayKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function rebase(v, now) {
   if (Array.isArray(v)) return v.map((x) => rebase(x, now));

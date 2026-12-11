@@ -132,6 +132,25 @@
           </div>
         </div>
 
+        <!-- Who used the 5-hour window: Claude Code here vs elsewhere (Duet, chat, other computers) -->
+        {#if wake && wake.planShare}
+          {@const ps = wake.planShare}
+          <div class="section">
+            <div class="lbl">Who used your 5-hour window <span class="muted">· {ps.pct}% used</span></div>
+            <div class="shbar" role="img" aria-label="{ps.herePct} points by Claude Code here, {ps.elsewherePct} elsewhere, {ps.startPct} before Gander started counting">
+              <span class="sh-before" style="width:{Math.min(100, ps.startPct)}%"></span>
+              <span class="sh-here" style="width:{Math.min(100, ps.herePct)}%"></span>
+              <span class="sh-else" style="width:{Math.min(100, ps.elsewherePct)}%"></span>
+            </div>
+            <div class="shkey">
+              <span><i class="sh-here"></i>Claude Code on this computer: about {ps.herePct} points</span>
+              <span><i class="sh-else"></i>Elsewhere: about {ps.elsewherePct} points (Claude Duet, claude.ai chat, other computers)</span>
+              {#if ps.startPct}<span><i class="sh-before"></i>{ps.startPct} points before Gander started counting, at {new Date(ps.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>{/if}
+            </div>
+            {#if !ps.learned}<div class="muted">Still learning. Until then, a rise only counts as elsewhere when this computer spent nothing.</div>{/if}
+          </div>
+        {/if}
+
         <!-- Cost to wake -->
         {#if wake && wake.sessions && wake.sessions.length}
           <div class="section">
@@ -387,4 +406,11 @@
   .gobj { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
   .live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--color-border-secondary); margin-right: 5px; vertical-align: middle; }
   .live.on { background: #14B8A6; box-shadow: 0 0 6px #14B8A6; }
+  .shbar { display: flex; height: 10px; margin: 6px 0 4px; background: repeating-linear-gradient(90deg, var(--color-border, #333) 0 1px, transparent 1px 10%); border: 1px solid var(--color-border, #333); }
+  .shbar span { display: block; height: 100%; }
+  .sh-before { background: #6b7280; }
+  .sh-here { background: #38bdf8; }
+  .sh-else { background: #f59e0b; }
+  .shkey { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+  .shkey i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: middle; }
 </style>

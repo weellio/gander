@@ -149,6 +149,66 @@ const CATALOG = {
       return list.slice(0, clampInt(p.limit, 1, 500, 50)).map((s) => ({ sessionId: s.sessionId, project: s.project || '', cwd: s.cwd || '', startedAt: iso(s.startedAt), lastActive: iso(s.lastActive), firstPrompt: String(s.firstPrompt || '').slice(0, 140) }));
     },
   },
+  needs_you: {
+    title: 'Needs you', kind: 'rows',
+    description: 'Everything waiting on a person right now, oldest first: questions a session asked, permission prompts, risky commands the danger guard is holding (with what they would touch), queued tasks waiting for review, plans waiting for a go-ahead, escalations, sessions in an error, two sessions editing one file, and a connector address claude.ai has not been given yet. Empty means nothing needs you. Columns: kind (question|permission|held-command|review|plan|escalation|error|collision|connector), project, name, sessionId, text, detail, since, waitingMin.',
+    params: {},
+    async get() {
+      const now = Date.now();
+      return (need().needsYou ? need().needsYou() : []).map((r) => ({ ...r, since: iso(r.since), waitingMin: r.since ? Math.max(0, Math.round((now - r.since) / 60000)) : null }));
+    },
+  },
+  brief: {
+    title: 'Brief: while you were away', kind: 'rows',
+    description: 'A morning or check-in brief of Claude Code on this machine for the last N hours, one row per item, in sections: waiting (needs a person now), failed (errors and failed queued tasks), done (queued tasks finished), worked (sessions active in the window with their first prompt and spend), spend (today, yesterday, and the 5-hour plan window split into Claude Code here vs elsewhere such as Claude Duet or claude.ai chat), resume (big sessions worth picking up, with when their prompt cache goes cold and what the next prompt costs). Read it top to bottom to write a short brief. Columns: section, project, title, detail, costUSD, at.',
+    params: { hours: 'window in hours, 1-72, default 12' },
+    async get(p) {
+      const d = need();
+      const hours = clampInt(p.hours, 1, 72, 12);
+      const now = Date.now(), since = now - hours * 3600e3;
+      const rows = [];
+      const add = (section, o) => rows.push({ section, project: o.project || '', title: String(o.title || '').slice(0, 200), detail: String(o.detail || '').slice(0, 400), costUSD: o.costUSD == null ? null : r2(o.costUSD), at: iso(o.at) });
+      const ny = d.needsYou ? d.needsYou() : [];
+      for (const r of ny) add(r.kind === 'error' ? 'failed' : 'waiting', { project: r.project, title: `${r.name && r.name !== r.project ? r.name + ': ' : ''}${r.text}`, detail: r.detail, at: r.since });
+      let items = [];
+      try { items = d.queue.list().items || []; } catch (_) {}
+      for (const t of items) {
+        const at = t.doneAt || t.startedAt || t.createdAt;
+        if (!at || at < since) continue;
+        if (t.status === 'failed') add('failed', { project: t.project, title: `queued task failed: ${String(t.prompt || '').slice(0, 120)}`, detail: t.error || '', costUSD: t.costUSD, at });
+        else if (t.status === 'done') add('done', { project: t.project, title: `queued task done: ${String(t.prompt || '').slice(0, 120)}`, detail: t.branch ? 'branch ' + t.branch : '', costUSD: t.costUSD, at });
+      }
+      const s = await d.usage.summaryAsync();
+      let hist = [];
+      try { const h = await d.history.list({}); hist = Array.isArray(h) ? h : (h && (h.sessions || h.items)) || []; } catch (_) {}
+      const worked = hist.filter((x) => { const la = typeof x.lastActive === 'number' ? x.lastActive : Date.parse(x.lastActive); return la && la >= since; })
+        .map((x) => ({ x, cost: Number(((s.bySession || {})[x.sessionId] || {}).costUSD) || 0 }))
+        .sort((a, b) => b.cost - a.cost).slice(0, 15);
+      for (const { x, cost } of worked) add('worked', { project: x.project, title: String(x.firstPrompt || '(no prompt)').slice(0, 140), detail: `session ${String(x.sessionId).slice(0, 8)}`, costUSD: cost, at: typeof x.lastActive === 'number' ? x.lastActive : Date.parse(x.lastActive) });
+      const days = s.byDay || [];
+      const today = days[days.length - 1], yday = days[days.length - 2];
+      if (today) add('spend', { title: 'today so far', detail: `${Number(today.tokens || 0).toLocaleString('en-US')} tokens`, costUSD: today.costUSD });
+      if (yday) add('spend', { title: 'yesterday', detail: `${Number(yday.tokens || 0).toLocaleString('en-US')} tokens`, costUSD: yday.costUSD });
+      const ps = d.planShare ? d.planShare() : null;
+      if (ps) add('spend', { title: `${ps.pct}% of the 5-hour plan window used`, detail: `since ${new Date(ps.since).toISOString().slice(11, 16)} UTC: about ${ps.herePct} points by Claude Code on this machine, about ${ps.elsewherePct} elsewhere (Claude Duet, claude.ai chat, other computers)${ps.resetsAt ? '; resets ' + iso(ps.resetsAt) : ''}` });
+      let wake = [];
+      try { wake = d.wake ? await d.wake() : []; } catch (_) {}
+      for (const w of wake.filter((x) => x.ctxTokens >= 50000).slice(0, 5)) {
+        const price = w.wakePct != null ? `${w.wakePct}% of the 5-hour window` : `$${w.wakeUSD.toFixed(2)} at API rates`;
+        add('resume', { project: w.project, title: `${w.name || w.project}: ${Math.round(w.ctxTokens / 1000)}k tokens of context${w.open ? ', still open' : ''}`, detail: w.cold ? `cache is cold: the next prompt re-caches ${Math.round(w.wakeTokens / 1000)}k tokens, about ${price}` : `cache stays warm until ${iso(w.coldAt)}; after that the next prompt costs about ${price}`, costUSD: w.wakeUSD, at: w.lastTs });
+      }
+      return rows;
+    },
+  },
+  plan_share: {
+    title: 'Who used the 5-hour window', kind: 'record',
+    description: 'The 5-hour plan window split by who used it: Claude Code on this machine (measured) vs elsewhere on the same account (Claude Duet, claude.ai chat, Claude Code on other computers). Needs the plan percent from the status line or the gander-feed mod; null fields until two samples 5 minutes apart exist. Fields: pct (used now), startPct and since (first sample of this window), herePct, elsewherePct (percentage points), usdPerPct (learned dollars per point), learned (false = too few samples, all local spend counted as here), resetsAt.',
+    params: {},
+    async get() {
+      const r = need().planShare ? need().planShare() : null;
+      return r ? { ...r, since: iso(r.since), resetsAt: iso(r.resetsAt) } : { pct: null, startPct: null, since: null, herePct: null, elsewherePct: null, usdPerPct: null, learned: false, resetsAt: null };
+    },
+  },
   overview: {
     title: 'Overview', kind: 'record',
     description: 'One record: totals across the machine (spend, tokens), spend in the rolling 5-hour plan window, sessions open now and how many are waiting on a person, and plan-window percentages from any session running the gander-feed mod. Fields: totalCostUSD, totalTokens, window5hCostUSD, window5hMessages, openSessions, needsYou, fedSessions, fiveHourPct, sevenDayPct, generatedAt.',

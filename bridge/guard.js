@@ -740,4 +740,23 @@ function policy(classification, mode) {
   }
 }
 
-module.exports = { classify, policy, splitSegments, RULES };
+// Every command a line runs, wrappers unwrapped: [{ prog, args, raw }]. The
+// guard-detail card reads this to say what a held command would touch.
+function commands(cmd, shell) {
+  const out = [];
+  const walk = (c, flavor, depth) => {
+    if (depth > MAX_DEPTH) return;
+    for (const seg of lex(c, flavor, depth)) {
+      const cw = commandWords(seg.words, flavor);
+      if (!cw) continue;
+      const inner = innerCommand(cw);
+      if (inner) { walk(inner.cmd, inner.flavor, depth + 1); continue; }
+      out.push({ prog: cw.prog, args: cw.args, raw: seg.raw, flavor });
+    }
+  };
+  const flavor = /^(ps|powershell|pwsh)$/i.test(String(shell || '')) ? 'ps' : 'bash';
+  try { walk(String(cmd || '').slice(0, MAX_LEN), flavor, 0); } catch (_) {}
+  return out;
+}
+
+module.exports = { classify, policy, splitSegments, commands, RULES };

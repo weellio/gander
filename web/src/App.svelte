@@ -75,6 +75,7 @@
   let reviews = $state([]);         // queue branches held for review-before-merge
   let dangers = $state([]);         // 🛡 commands the danger guard blocked or flagged
   let collisions = $state([]);      // ⚠ two sessions editing the same file
+  let connector = $state(null);     // 🔌 the connector address changed after claude.ai last called
   let teams = $state([]);           // Agent Teams (experimental) read from ~/.claude/teams + tasks
   // Real plan-limit percentages, reported by our status line — the only channel
   // Claude Code exposes them on. Null until a status line renders.
@@ -174,6 +175,7 @@
       reviews = d.reviews || [];
       dangers = d.dangers || [];
       collisions = d.collisions || [];
+      connector = d.connector || null;
       teams = d.teams || [];
       planLimits = d.planLimits || null;
       boardPostsState = d.boardPosts || [];
@@ -592,7 +594,7 @@
       </div>
 
       <VoiceControl {agents} {selectedProject} onOpen={openP} onFly={flyTo} onLayout={(v) => ($layout = v)} onNewTask={() => (newTaskOpen = true)} />
-      <NeedsYou {agents} {budget} {escalations} {plans} {reviews} {dangers} {collisions} onOpen={(id) => (tileModalId = id)} onFly={flyTo} onConfig={() => openP('config')} onBoard={openBoard} />
+      <NeedsYou {agents} {budget} {escalations} {plans} {reviews} {dangers} {collisions} {connector} onOpen={(id) => (tileModalId = id)} onFly={flyTo} onConfig={() => openP('config')} onBoard={openBoard} />
 
       <HelpPanel />
     </div>

@@ -4,7 +4,7 @@
   // "Needs you" triage rail — one ranked list of every session waiting on a human
   // (needs input / errored / finished), with the reason, how long it's waited, and
   // the answer keys right here so you never have to go find the terminal.
-  let { agents = [], budget = null, escalations = [], plans = [], reviews = [], dangers = [], collisions = [], onOpen, onFly, onConfig, onBoard } = $props();
+  let { agents = [], budget = null, escalations = [], plans = [], reviews = [], dangers = [], collisions = [], connector = null, onOpen, onFly, onConfig, onBoard } = $props();
   // 🛡 danger guard: a destructive command was held before it ran (or flagged)
   let guardNotes = $state({});   // id -> what the click did
   async function guardAct(id, what) {
@@ -17,6 +17,16 @@
   // ⚠ two sessions edited the same file
   async function collisionAck(key) {
     try { await fetch('/api/collisions/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) }); } catch (_) {}
+  }
+  // 🔌 the tunnel address changed after claude.ai last called: copy the new connector URL
+  let connNote = $state('');
+  async function copyConnector() {
+    try {
+      const m = await (await fetch('/api/mcp-config')).json();
+      if (!m.remoteUrl) { connNote = 'The tunnel is not up yet. Try again in a moment.'; return; }
+      await navigator.clipboard.writeText(m.remoteUrl + '/' + m.token);
+      connNote = 'Copied. In claude.ai: Settings → Connectors → Gander → edit → paste.';
+    } catch (_) { connNote = 'Could not copy. Settings → Claude connector has the address.'; }
   }
   const shortPath = (f) => { const p = String(f || '').replace(/\\/g, '/').split('/'); return p.slice(-3).join('/'); };
   // review-before-merge: a queue task's green branch waiting for your 👀
@@ -109,7 +119,7 @@
   let coldSoon = $derived(
     agents.map((a) => ({ a, v: cacheView(a.cache, now) })).filter((x) => x.v && x.v.soon && ['idle', 'done', 'awaiting'].includes(x.a.state)).sort((x, y) => x.v.mins - y.v.mins)
   );
-  let count = $derived(coldSoon.length + items.length + escalations.length + plans.length + reviews.length + limited.length + ctxFull.length + dangers.length + collisions.length + (budget?.overDaily ? 1 : 0));
+  let count = $derived(coldSoon.length + items.length + escalations.length + plans.length + reviews.length + limited.length + ctxFull.length + dangers.length + collisions.length + (connector?.stale ? 1 : 0) + (budget?.overDaily ? 1 : 0));
   const KEYS = [['1', '1'], ['2', '2'], ['3', '3'], ['↑', '{UP}'], ['↓', '{DOWN}'], ['y', 'y'], ['n', 'n'], ['↵', '{ENTER}'], ['esc', '{ESC}']];
   function onKey(e) { if (e.key === 'Escape') open = false; }
 </script>
@@ -122,7 +132,7 @@
     <div class="nu-backdrop" onclick={() => (open = false)} role="presentation"></div>
     <div class="nu-panel" role="menu">
       <div class="nu-h">Needs you{#if count}<span class="dim"> · {count}</span>{/if}</div>
-      {#if !coldSoon.length && !items.length && !escalations.length && !plans.length && !reviews.length && !limited.length && !ctxFull.length && !dangers.length && !collisions.length && !budget?.overDaily}
+      {#if !coldSoon.length && !items.length && !escalations.length && !plans.length && !reviews.length && !limited.length && !ctxFull.length && !dangers.length && !collisions.length && !connector?.stale && !budget?.overDaily}
         <div class="nu-empty">All clear — nothing needs you. ✨</div>
       {:else}
         {#each limited as a (a.id)}
@@ -186,6 +196,9 @@
               <div class="nu-title">{dg.action === 'block' ? 'Blocked a risky command' : 'Risky command ran'}<span class="nu-proj">{dg.project}</span><span class="nu-age">{agoText(dg.at)}</span></div>
               <div class="nu-sub">{dg.label}</div>
               <div class="nu-sub mono">{dg.command}</div>
+              {#if dg.detail && dg.detail.length}
+                <dl class="gd">{#each dg.detail as ln, i (i)}<dt>{ln.label}</dt><dd class="mono">{ln.text}</dd>{/each}</dl>
+              {/if}
               {#if dg.action === 'block'}
                 <div class="nu-sub dim">{dg.allowed ? (guardNotes[dg.id] || (dg.resumed ? 'Allowed · the command ran.' : dg.nudged ? 'Allowed · the session was told to run it again.' : 'Allowed once: the session can run it on its next try.')) : (dg.holdUntil && dg.holdUntil > Date.now() ? 'Held: the command is waiting for your answer.' : 'Claude was told it was blocked and to wait or ask you.')}</div>
                 <div class="nu-keys">
@@ -198,6 +211,17 @@
             </div>
           </div>
         {/each}
+        {#if connector?.stale}
+          <div class="nu-item collision">
+            <span class="nu-ic">🔌</span>
+            <div class="nu-body">
+              <div class="nu-title">Connector address changed<span class="nu-age">{agoText(connector.urlChangedAt)}</span></div>
+              <div class="nu-sub">claude.ai and Claude Duet still have the old address, so they cannot reach Gander.</div>
+              {#if connNote}<div class="nu-sub dim">{connNote}</div>{/if}
+              <div class="nu-keys"><button class="kk allow" onclick={copyConnector}>⧉ Copy new address</button></div>
+            </div>
+          </div>
+        {/if}
         {#each collisions as co (co.key)}
           <div class="nu-item collision">
             <span class="nu-ic">⚠</span>
@@ -291,6 +315,10 @@
   .nu-item.danger.flagonly { background: #F59E0B14; }
   .nu-item.collision { background: #F59E0B14; }
   .nu-sub.mono { font-family: var(--font-mono); word-break: break-all; }
+  .gd { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; margin: 4px 0 2px; font-size: 11px; }
+  .gd dt { color: var(--color-text-secondary); font-weight: 600; white-space: nowrap; }
+  .gd dd { margin: 0; word-break: break-all; }
+  .gd dd.mono { font-family: var(--font-mono); }
   .nu-item.limited { background: #EF444414; }
   .nu-item.ctx { background: #F59E0B0f; }
   .nu-bar { height: 5px; margin-top: 6px; border-radius: 3px; background: var(--color-background-secondary); overflow: hidden; }

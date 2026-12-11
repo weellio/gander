@@ -187,5 +187,68 @@
     "date_added": "2026-12-07",
     "status": "rejected",
     "applied_where": "Built for remote web sessions and pull-request review. Outside what Gander does. Native Windows is not supported by their shell scripts either."
+  },
+  {
+    "id": "duet-01",
+    "idea": "Wait for a lull before notifying: hold low-priority alerts while the user is mid-conversation, deliver them together after.",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "adopted",
+    "applied_where": "bridge/lull.js; osNotify + sendTelegram in bridge/server.js; Settings -> Advanced -> Wait for a quiet moment."
+  },
+  {
+    "id": "duet-02",
+    "idea": "Every approval shows the destination, the content and every recipient of the action.",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "adopted",
+    "applied_where": "bridge/guard-detail.js; held-command card in NeedsYou.svelte and the Telegram alert list folder, deleted paths with file counts, push remote and branch, files a reset would lose, publish package, killed processes, outside hosts."
+  },
+  {
+    "id": "duet-03",
+    "idea": "Duet reads the same claude.ai connectors: give it a Gander brief tool (overnight finished / failed / waiting / spend / sessions worth resuming) for its morning brief.",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "adopted",
+    "applied_where": "gander_brief dataset/tool in bridge/datasets.js."
+  },
+  {
+    "id": "duet-04",
+    "idea": "A needs-you tool so Duet can surface held commands, permission prompts and waiting sessions when it checks in.",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "adopted",
+    "applied_where": "gander_needs_you dataset/tool in bridge/datasets.js; needsYouRows() in bridge/server.js."
+  },
+  {
+    "id": "duet-05",
+    "idea": "Plan limits are shared with Duet: show how much of the 5-hour window Claude Code explains and how much came from elsewhere (Duet, chat).",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "adopted",
+    "applied_where": "bridge/planshare.js; Usage / cost -> Who used your 5-hour window; gander_plan_share tool."
+  },
+  {
+    "id": "duet-06",
+    "idea": "Connector health: Duet calls only every few hours and a quick-tunnel address changes on restart; show when claude.ai last called and warn when the address changed since.",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "adopted",
+    "applied_where": "connectorHealth() in bridge/server.js; Settings -> Claude connector line; Needs You \"Connector address changed\" with Copy new address."
+  },
+  {
+    "id": "duet-07",
+    "idea": "Let Duet queue a coding task or reply to a waiting session through the connector, behind its own approval.",
+    "source_title": "Claude Duet (Anthropic personal agent), press coverage Oct-Dec 2026",
+    "source_url": "https://the-decoder.com/anthropic-officially-launches-claude-duet-in-more-than-150-countries-without-a-waitlist/",
+    "date_added": "2026-12-10",
+    "status": "later",
+    "applied_where": "Needs write tools on a connector that is read-only today; opt-in, separate token, never Allow-once of a held command."
   }
 ]
