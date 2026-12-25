@@ -47,6 +47,7 @@ const collisions = require('./collisions.js');
 const quiet = require('./quiet.js');
 const lull = require('./lull.js');
 const planshare = require('./planshare.js');
+const memhealth = require('./memhealth.js');
 const guardDetail = require('./guard-detail.js');
 const away = require('./away.js');
 const ctxbreak = require('./ctxbreak.js');
@@ -343,6 +344,27 @@ async function connectorQueue(args) {
     sendTelegram(`🔔 <b>${it.project}</b>: claude.ai proposes a task\n${it.prompt.replace(/[<&>]/g, '').slice(0, 400)}\nAccept or drop it in the Gander 🔔 rail.`);
   } else setTimeout(queueTick, 400);
   return { ok: true, id: it.id, project: it.project, status: it.status, next: mode === 'ask' ? 'Waiting for the user to accept it in the Gander dashboard. Tell them it is there.' : 'Queued. It starts when a slot is free; check gander_queue for progress.' };
+}
+// 🩺 Dr. Goose's checkup (memhealth.js + doctorChecks)
+const BACKUP_ROOT = process.env.AOC_BACKUP_DIR || path.join(__dirname, 'aoc-backups');
+const checkupEvery = () => (['off', 'daily', 'weekly'].includes(cfg.checkupEvery) ? cfg.checkupEvery : 'daily');
+const MEMORY_HOME = () => process.env.GANDER_MEMORY_HOME || os.homedir();
+const memoryFolderList = () => memhealth.memoryFolders({ home: MEMORY_HOME(), projectPaths: projectPathsForMemory() });
+function projectPathsForMemory() { try { return projects.discover().map((p) => p.path).filter(Boolean); } catch (_) { return []; } }
+const shortFolder = (f) => { const p = String(f).replace(/\\/g, '/').split('/'); const i = p.indexOf('.claude'); return i > 0 ? p[i - 1] + (p[i + 1] === 'projects' ? ' (' + p[i + 2] + ')' : '') : p.slice(-2).join('/'); };
+async function buildCheckup() {
+  const groups = [];
+  const doctor = await doctorChecks().catch(() => []);
+  groups.push({ title: 'Gander', checks: doctor });
+  for (const f of memoryFolderList()) {
+    const checks = memhealth.checkFolder(f);
+    if (checks.length) groups.push({ title: 'Memory · ' + shortFolder(f), folder: f, checks });
+  }
+  const cm = memhealth.checkClaudeMd(path.join(MEMORY_HOME(), '.claude', 'CLAUDE.md'));
+  if (cm) groups.push({ title: 'Instructions', checks: [cm] });
+  const all = groups.flatMap((g) => g.checks);
+  const count = (s) => all.filter((c) => c.status === s).length;
+  return { groups, summary: { ok: count('ok'), warn: count('warn'), fail: count('fail'), off: count('off'), total: all.length }, every: checkupEvery(), generatedAt: Date.now() };
 }
 // 🔌 Connector health: when claude.ai (or Duet) last reached us, and through which address.
 function noteConnectorCall(entry) {
@@ -1594,6 +1616,20 @@ function buildSuggestions() {
 const PATTERNS_TTL = 30 * 1000;
 let patternsCache = { at: 0, days: 0, promise: null };
 setTimeout(() => { patternsScan(30).then((d) => console.log(`[patterns] cache warm: ${d.totals.files} files, ${d.totals.parsed} parsed, ${d.totals.scanMs}ms`)).catch(() => {}); }, 3000);
+// Skill name -> when its newest copy's file last changed. skillsIndex() walks every
+// project folder on this thread, so the Skills panel's own /api/skills call fills
+// this map and the usage route reuses it for a minute instead of walking again.
+let skillEdits = { at: 0, map: null };
+function rememberSkillEdits(idx) {
+  const map = new Map();
+  for (const s of (idx && idx.skills) || []) if (s.editedAt > (map.get(s.name) || 0)) map.set(s.name, s.editedAt);
+  skillEdits = { at: Date.now(), map };
+  return map;
+}
+function skillEditDates() {
+  if (skillEdits.map && Date.now() - skillEdits.at < 60e3) return skillEdits.map;
+  try { return rememberSkillEdits(projects.skillsIndex()); } catch (_) { return new Map(); }
+}
 function patternsScan(days) {
   const now = Date.now();
   if (patternsCache.promise && patternsCache.days === days && now - patternsCache.at < PATTERNS_TTL) return patternsCache.promise;
@@ -3925,7 +3961,17 @@ Allow / Deny it in the dashboard rail.`);
     const days = Math.max(1, Math.min(90, parseInt((req.url.split('days=')[1] || ''), 10) || 30));
     try {
       const d = await patternsScan(days);
-      if (url.startsWith('/api/skill-usage')) return sendJson(res, 200, { skillUsage: d.skillUsage, generatedAt: d.generatedAt, days: d.days });
+      if (url.startsWith('/api/skill-usage')) {
+        // Cost per run, and the same split at the date the skill's file last
+        // changed (newest copy of that name), so every edit shows if it helped.
+        const editedAt = skillEditDates();
+        const out = {};
+        for (const [name, u] of Object.entries(d.skillUsage || {})) {
+          const { runs, ...rest } = u;
+          out[name] = { ...rest, sinceEdit: patterns.splitAtEdit(runs, editedAt.get(name)) };
+        }
+        return sendJson(res, 200, { skillUsage: out, generatedAt: d.generatedAt, days: d.days, idleMinutes: patterns.IDLE_MS / 60000 });
+      }
       const { skillUsage, ...rest } = d;
       return sendJson(res, 200, rest);
     } catch (e) { return sendJson(res, 500, { error: e.message }); }
@@ -4253,6 +4299,31 @@ Allow / Deny it in the dashboard rail.`);
     return sendJson(res, 200, { bridge, doctor, setup, ...health.report() });
   }
 
+  // 🩺 Dr. Goose's checkup: Gander's own doctor checks + memory health + CLAUDE.md length.
+  // Pops up on the dashboard once per checkupEvery (daily by default); fixes back files up first.
+  if (url === '/api/checkup' && req.method === 'GET') {
+    try { return sendJson(res, 200, await buildCheckup()); } catch (e) { return sendJson(res, 500, { error: e.message }); }
+  }
+  if (url === '/api/checkup/due' && req.method === 'GET') {
+    const every = checkupEvery();
+    const period = every === 'weekly' ? 7 * 86400e3 : every === 'daily' ? 86400e3 : 0;
+    return sendJson(res, 200, { every, due: !!period && Date.now() - (Number(cfg.checkupLastAt) || 0) > period, lastAt: Number(cfg.checkupLastAt) || null });
+  }
+  if (url === '/api/checkup/seen' && req.method === 'POST') { cfg.checkupLastAt = Date.now(); saveConfig(); return sendJson(res, 200, { ok: true }); }
+  if (url === '/api/checkup/fix' && req.method === 'POST') {
+    const body = (await readBody(req)) || {};
+    const folders = memoryFolderList();
+    const folder = folders.find((f) => f.toLowerCase() === String(body.folder || '').toLowerCase());
+    if (!folder) return sendJson(res, 400, { error: 'not a memory folder Gander knows' });
+    if (!['repair-garbled', 'fix-wikilinks'].includes(body.fix)) return sendJson(res, 400, { error: 'unknown fix' });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupDir = path.join(BACKUP_ROOT, 'memory', stamp + '-' + body.fix);
+    try {
+      const r = memhealth.applyFix(folder, body.fix, { backupDir });
+      console.log(`[checkup] ${body.fix} in ${folder}: ${r.fixed} fixed in ${r.files.length} file(s), backup ${backupDir}`);
+      return sendJson(res, 200, { ...r, checkup: await buildCheckup() });
+    } catch (e) { return sendJson(res, 500, { error: e.message }); }
+  }
   if (url === '/api/editor' && req.method === 'GET') {
     return sendJson(res, 200, { cmd: cfg.editorCmd || '' });
   }
@@ -4296,6 +4367,7 @@ Allow / Deny it in the dashboard rail.`);
     longRunMinutes: Number(cfg.longRunMinutes) || 0,
     ctxAlertPct: cfg.ctxAlertPct === undefined ? 0.85 : Number(cfg.ctxAlertPct) || 0,
     coldMinK: coldCfg().minK, coldCompact: coldCfg().compact, coldCompactK: coldCfg().compactK,
+    checkupEvery: checkupEvery(),
     lullEnabled: lullCfg().enabled, lullSeconds: lullCfg().seconds, lullMaxMinutes: lullCfg().maxMinutes, lullHeld: lullState.held.length,
     usageAlertPct: cfg.usageAlertPct === undefined ? 90 : Number(cfg.usageAlertPct) || 0,
     lessonMinCount: Number(cfg.lessonMinCount) >= 2 ? Number(cfg.lessonMinCount) : 3,
@@ -4335,6 +4407,7 @@ Allow / Deny it in the dashboard rail.`);
     if (body.coldMinK !== undefined) cfg.coldMinK = num(body.coldMinK, 0, 2000, 100);
     if (body.coldCompact !== undefined) cfg.coldCompact = !!body.coldCompact;
     if (body.coldCompactK !== undefined) cfg.coldCompactK = num(body.coldCompactK, 20, 2000, 200);
+    if (body.checkupEvery !== undefined && ['off', 'daily', 'weekly'].includes(body.checkupEvery)) cfg.checkupEvery = body.checkupEvery;
     if (body.lullEnabled !== undefined) cfg.lullEnabled = !!body.lullEnabled;
     if (body.lullSeconds !== undefined) cfg.lullSeconds = num(body.lullSeconds, 15, 600, 60);
     if (body.lullMaxMinutes !== undefined) cfg.lullMaxMinutes = num(body.lullMaxMinutes, 1, 60, 10);
@@ -4917,7 +4990,9 @@ Allow / Deny it in the dashboard rail.`);
   }
 
   if (url === '/api/skills' && req.method === 'GET') {
-    return sendJson(res, 200, projects.skillsIndex());
+    const idx = projects.skillsIndex();
+    rememberSkillEdits(idx);
+    return sendJson(res, 200, idx);
   }
 
   // Move a component (copy to target, then remove the original). Used for "→ Global".

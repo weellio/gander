@@ -1,6 +1,7 @@
 {
  "days": 30,
  "generatedAt": 0,
+ "idleMinutes": 5,
  "skillUsage": {
   "browser-verify": {
    "count": 12,
@@ -8,7 +9,31 @@
    "projects": [
     "web-shop",
     "docs-site"
-   ]
+   ],
+   "perRun": {
+    "runs": 12,
+    "usd": 0.92,
+    "minutes": 6.5,
+    "actions": 31,
+    "totalUsd": 11.04
+   },
+   "sinceEdit": {
+    "editedAgo": 777600000,
+    "before": {
+     "runs": 5,
+     "usd": 1.41,
+     "minutes": 9.8,
+     "actions": 47,
+     "totalUsd": 7.05
+    },
+    "after": {
+     "runs": 7,
+     "usd": 0.74,
+     "minutes": 5.1,
+     "actions": 24,
+     "totalUsd": 5.18
+    }
+   }
   },
   "ship-it": {
    "count": 7,
@@ -16,14 +41,56 @@
    "projects": [
     "web-shop",
     "api-gateway"
-   ]
+   ],
+   "perRun": {
+    "runs": 7,
+    "usd": 0.38,
+    "minutes": 3.2,
+    "actions": 14,
+    "totalUsd": 2.66
+   },
+   "sinceEdit": {
+    "editedAgo": 259200000,
+    "before": {
+     "runs": 5,
+     "usd": 0.35,
+     "minutes": 3,
+     "actions": 13,
+     "totalUsd": 1.75
+    },
+    "after": {
+     "runs": 2,
+     "usd": 0.44,
+     "minutes": 3.6,
+     "actions": 16,
+     "totalUsd": 0.88
+    }
+   }
   },
   "deploy": {
    "count": 3,
    "lastUsedAgo": 172800000,
    "projects": [
     "web-shop"
-   ]
+   ],
+   "perRun": {
+    "runs": 3,
+    "usd": 2.15,
+    "minutes": 14,
+    "actions": 58,
+    "totalUsd": 6.45
+   },
+   "sinceEdit": {
+    "editedAgo": 3456000000,
+    "before": null,
+    "after": {
+     "runs": 3,
+     "usd": 2.15,
+     "minutes": 14,
+     "actions": 58,
+     "totalUsd": 6.45
+    }
+   }
   }
  }
 }

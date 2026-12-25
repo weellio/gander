@@ -146,7 +146,7 @@ describe('scan', () => {
     await patterns.scan({ days: 30, root, cachePath });
     assert.ok(fs.existsSync(cachePath), 'cache file written');
     const raw = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-    assert.equal(raw.v, 1);
+    assert.equal(raw.v, 2);
     assert.ok(Object.keys(raw.files).length >= 1, 'per-file entries persisted');
   });
   test('ignores files older than the window', async () => {
@@ -160,5 +160,85 @@ describe('scan', () => {
     fs.utimesSync(p, past, past);
     const r = await patterns.scan({ days: 30, root, cachePath });
     assert.equal(r.totals.prompts, beforeCount, 'old transcript must not be scanned');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// skill runs — cost, active time and actions per run; split at the last edit
+// ---------------------------------------------------------------------------
+describe('skill runs', () => {
+  let root, r;
+  const T0 = Date.now() - 2 * 3600e3;
+  const at = (min) => new Date(T0 + min * 60e3).toISOString();
+  // 1M input tokens on Opus 5.5 = $4; 1M output = $20
+  const usageLine = (min, id, tools, extra) => JSON.stringify({ type: 'assistant', timestamp: at(min), requestId: id, ...(extra || {}),
+    message: { id, role: 'assistant', model: 'claude-opus-5-5', usage: { input_tokens: 1000000, output_tokens: 0 },
+      content: tools.map((name, i) => ({ type: 'tool_use', id: `${id}-t${i}`, name, input: name === 'Skill' ? { skill: 'ship-it' } : {} })) } });
+  before(async () => {
+    root = tmpdir('gander-skillruns-');
+    const dir = path.join(root, 'd--proj-beta');
+    fs.mkdirSync(path.join(dir, 'sess2', 'subagents'), { recursive: true });
+    const L = (o) => JSON.stringify(o);
+    const lines = [
+      L({ type: 'user', cwd: 'D:/proj/beta', timestamp: at(0), message: { role: 'user', content: 'ship this' } }),
+      usageLine(1, 'r1', ['Skill']),                         // run 1 starts here; the Skill call itself is not an action
+      usageLine(2, 'r2', ['Bash', 'Read']),
+      usageLine(2, 'r2', ['Bash', 'Read']),                  // streamed copy of the same request: counted once
+      L({ type: 'user', timestamp: at(3), toolUseResult: { agentId: 'abc123', status: 'completed' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r2-t0', content: 'ok' }] } }),
+      usageLine(40, 'r3', ['Edit']),                         // 37-minute idle gap: not counted as active time
+      L({ type: 'user', timestamp: at(41), message: { role: 'user', content: '<task-notification> agent done </task-notification>' } }),
+      L({ type: 'user', timestamp: at(42), message: { role: 'user', content: 'thanks, now the readme' } }),   // typed prompt ends run 1
+      usageLine(43, 'r4', ['Bash']),                         // not in any run
+      L({ type: 'user', timestamp: at(50), message: { role: 'user', content: '<command-name>/ship-it</command-name>' } }),   // run 2
+      usageLine(51, 'r5', ['Bash']),
+      usageLine(53, 'r6', []),
+    ];
+    fs.writeFileSync(path.join(dir, 'sess2.jsonl'), lines.join('\n') + '\n');
+    // the sub-agent: one request ($4) with two tool calls
+    fs.writeFileSync(path.join(dir, 'sess2', 'subagents', 'agent-abc123.jsonl'),
+      JSON.stringify({ type: 'assistant', timestamp: at(2), requestId: 's1', message: { id: 's1', model: 'claude-opus-5-5', usage: { input_tokens: 1000000, output_tokens: 0 }, content: [{ type: 'tool_use', id: 'a1', name: 'Grep', input: {} }, { type: 'tool_use', id: 'a2', name: 'Read', input: {} }] } }) + '\n');
+    r = await patterns.scan({ days: 30, root, cachePath: path.join(root, 'cache.json') });
+  });
+  after(() => { try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) {} });
+
+  test('a run lasts until the next typed prompt, and a /command starts one too', () => {
+    const runs = r.skillUsage['ship-it'].runs;
+    assert.equal(runs.length, 2);
+    assert.equal(r.skillUsage['ship-it'].count, 2);
+  });
+  test('run 1: cost includes its sub-agent, streamed copies count once', () => {
+    const [one] = r.skillUsage['ship-it'].runs;
+    // r2 + r3 = $8 on the main thread, + $4 in the sub-agent. r1 (the request that
+    // called the skill) answers the prompt before it; r4 comes after the next prompt.
+    assert.equal(one.usd, 12);
+  });
+  test('run 1: actions skip the Skill call and include sub-agent tool calls', () => {
+    const [one] = r.skillUsage['ship-it'].runs;
+    assert.equal(one.a, 2 + 1 + 2);   // Bash+Read, Edit, then Grep+Read in the sub-agent
+  });
+  test('run 1: idle gaps over 5 minutes are not active time', () => {
+    const [one] = r.skillUsage['ship-it'].runs;
+    // 1→2 (1 min) + 2→3 (1 min) + 3→40 idle + 40→41 (1 min) = 3 minutes
+    assert.equal(one.ms, 3 * 60e3);
+  });
+  test('perRun gives medians and a total', () => {
+    const pr = r.skillUsage['ship-it'].perRun;
+    assert.equal(pr.runs, 2);
+    assert.equal(pr.totalUsd, 12 + 8);
+    assert.equal(pr.usd, 10);           // median of 12 and 8
+    assert.equal(pr.minutes, 3);        // both runs: 3 active minutes
+  });
+  test('splitAtEdit compares runs before and after the file changed', () => {
+    const runs = r.skillUsage['ship-it'].runs;
+    const se = patterns.splitAtEdit(runs, T0 + 45 * 60e3);
+    assert.equal(se.before.runs, 1);
+    assert.equal(se.before.usd, 12);
+    assert.equal(se.after.runs, 1);
+    assert.equal(se.after.usd, 8);
+    assert.equal(patterns.splitAtEdit(runs, 0), null, 'no edit date, no split');
+    assert.equal(patterns.splitAtEdit(runs, Date.now() + 1000).after, null, 'edited after every run: nothing since');
+  });
+  test('runStats is null for no runs', () => {
+    assert.equal(patterns.runStats([]), null);
   });
 });

@@ -229,6 +229,9 @@ GET  /api/suggestions     -> config suggestions mined from recent transcripts (h
 # Config
 GET  /api/license         -> { licensed, mode:pending|unconfigured|missing|verified|invalid|offline, email?, message? }
 GET  /api/health          -> { bridge:{uptimeMs, port, eventsReceived, sessions, projectsKnown, version}, doctor, hooks, plugin, env }
+GET  /api/checkup         -> Dr. Goose: { groups:[{title, folder?, checks:[{id,label,status,detail,hint?,fix?}]}], summary:{ok,warn,fail,off,total}, every }  (bridge/memhealth.js)
+GET  /api/checkup/due     -> { every: daily|weekly|off, due, lastAt }   POST /api/checkup/seen marks it seen
+POST /api/checkup/fix     {folder, fix: repair-garbled|fix-wikilinks} -> { fixed, files, backupDir, checkup }  (folder must be a memory folder Gander found; files backed up to bridge/aoc-backups/memory/)
 GET  /api/editor          -> { cmd }
 POST /api/editor          -> { cmd } -> { ok, cmd }   editor command behind "Open in editor"
 GET  /api/claude-config   -> { cmd, permMode, flags }

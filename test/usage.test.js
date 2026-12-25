@@ -39,52 +39,41 @@ describe('PRICING cost math', () => {
     }
   });
 
-  test('sonnet cost math: 1M input tokens = $3.00', () => {
-    const r = P.sonnet;
-    const cost = (1_000_000 / 1e6) * r.input;
-    assert.equal(cost, 3, 'sonnet 1M input tokens should cost $3');
+  // rates per model version, from the Anthropic pricing page
+  const rate = (m) => usage.rateFor(m);
+  test('each version gets its own price: Opus 5.5 is $4 / $20, not the old $15 / $75', () => {
+    assert.deepEqual(rate('claude-opus-5-5'), { input: 4, output: 20, cacheWrite: 5, cacheWrite1h: 8, cacheRead: 0.2 });
+    assert.equal(rate('claude-opus-5-5[1m]').input, 4);
+    assert.equal(rate('claude-opus-4-5-20251101').input, 5);
+    assert.equal(rate('claude-opus-4-1-20250805').input, 15);
+    assert.equal(rate('claude-sonnet-5-5').cacheRead, 0.1);
+    assert.equal(rate('claude-sonnet-4-5-20250929').input, 3);
+    assert.equal(rate('claude-haiku-4-5-20251001').input, 1);
+    assert.equal(rate('claude-haiku-5-5').output, 0.5);
+    assert.equal(rate('claude-fable-5-2').input, 8);
+    assert.equal(rate('claude-mythos-5').input, 10, 'Mythos is priced as Fable');
   });
 
-  test('sonnet cost math: 1M output tokens = $15.00', () => {
-    const r = P.sonnet;
-    const cost = (1_000_000 / 1e6) * r.output;
-    assert.equal(cost, 15, 'sonnet 1M output tokens should cost $15');
+  test('a date after the version does not read as a newer version', () => {
+    assert.equal(rate('claude-fable-5-20260101').input, 10, 'Fable 5, not Fable 5.2');
+    assert.equal(rate('claude-fable-5-1').input, 10);
   });
 
-  test('opus cost math: 1M input tokens = $15.00', () => {
-    const r = P.opus;
-    const cost = (1_000_000 / 1e6) * r.input;
-    assert.equal(cost, 15, 'opus 1M input tokens should cost $15');
+  test('a version the table does not know yet gets its family price; other models are free', () => {
+    assert.equal(rate('claude-sonnet-9').input, 2);
+    assert.equal(rate('claude-haiku-9').input, 0.1);
+    assert.equal(rate('gpt-4o').input, 0);
   });
 
-  test('haiku cost math: 1M input tokens = $1.00', () => {
-    const r = P.haiku;
-    const cost = (1_000_000 / 1e6) * r.input;
-    assert.equal(cost, 1, 'haiku 1M input tokens should cost $1');
+  test('Haiku 5.5 charges a request 5x when its prompt passes 100K tokens', () => {
+    assert.equal(usage.rateFor('claude-haiku-5-5', null, 100000).input, 0.1);
+    assert.equal(usage.rateFor('claude-haiku-5-5', null, 100001).input, 0.5);
+    assert.equal(usage.rateFor('claude-haiku-5-5', null, 150000).cacheRead, 0.05);
+    assert.equal(usage.rateFor('claude-haiku-4-5', null, 150000).input, 1, 'only Haiku 5.5');
   });
 
-  test('mixed token cost matches manual formula for sonnet', () => {
-    // Reproduce the costOf() formula inline from the module source.
-    const r = P.sonnet;
-    const input = 10_000, output = 5_000, cacheWrite = 2_000, cacheRead = 1_000;
-    const expected =
-      (input / 1e6) * r.input +
-      (output / 1e6) * r.output +
-      (cacheWrite / 1e6) * r.cacheWrite +
-      (cacheRead / 1e6) * r.cacheRead;
-
-    // Re-run exact same formula to confirm it is algebraically consistent.
-    const recomputed =
-      (10_000 / 1e6) * 3 +
-      (5_000  / 1e6) * 15 +
-      (2_000  / 1e6) * 3.75 +
-      (1_000  / 1e6) * 0.30;
-
-    assert.ok(Math.abs(expected - recomputed) < 1e-9, 'cost formula must be consistent');
-  });
-
-  test('cacheWrite rate is 1.25x input rate for all tiers', () => {
-    for (const tier of ['opus', 'sonnet', 'haiku']) {
+  test('cacheWrite rate is 1.25x input rate for every row (Claude 3 Haiku was 1.2x)', () => {
+    for (const tier of Object.keys(P).filter((k) => k !== '3-haiku')) {
       const t = P[tier];
       assert.ok(
         Math.abs(t.cacheWrite / t.input - 1.25) < 1e-9,
@@ -94,7 +83,7 @@ describe('PRICING cost math', () => {
   });
 
   test('a 1-hour cache write is 2x input for every tier, and for a custom price that leaves it out', () => {
-    for (const tier of ['opus', 'sonnet', 'haiku', 'fable']) {
+    for (const tier of Object.keys(P)) {
       assert.ok(Math.abs(P[tier].cacheWrite1h / P[tier].input - 2) < 1e-9, `${tier}: cacheWrite1h should be 2x input`);
     }
     assert.equal(usage.rateFor('deepseek-chat', { deepseek: { input: 0.5, output: 1 } }).cacheWrite1h, 1);
@@ -104,8 +93,9 @@ describe('PRICING cost math', () => {
 
   test('what-if prices the 1-hour share of the writes at the 1-hour rate', () => {
     const w = usage.whatIf({ ctxModel: 'claude-opus-4-8', input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000, cacheWrite1h: 600_000 });
-    assert.equal(w.sonnet, 0.4 * 3.75 + 0.6 * 6);
-    assert.equal(w.haiku, 0.4 * 1.25 + 0.6 * 2);
+    // at today's Sonnet 5.5 ($2.50 / $4) and Haiku 5.5 ($0.125 / $0.20) write rates
+    assert.equal(w.sonnet, Math.round((0.4 * 2.5 + 0.6 * 4) * 100) / 100);
+    assert.equal(w.haiku, Math.round((0.4 * 0.125 + 0.6 * 0.2) * 100) / 100);
   });
 });
 

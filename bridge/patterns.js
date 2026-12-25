@@ -13,6 +13,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const readline = require('readline');
+const usage = require('./usage.js');   // list prices per model version
+const cache = require('./cache');      // cache-write lifetimes
 
 // ── prompt classification ────────────────────────────────────────────────────
 // Order matters: the first matching bucket wins. Everything else is a normal
@@ -93,50 +95,153 @@ function transcriptFiles(root, sinceMs, cap) {
   return files.slice(0, cap);
 }
 
+// ── skill runs ───────────────────────────────────────────────────────────────
+// A run starts when a skill is invoked (Skill tool call or /command) and ends at
+// the next prompt you type, the next skill call, or the end of the transcript.
+// Per run: active time (gaps over IDLE_MS between lines are not counted, so a
+// run you walked away from does not read as an hour), actions (tool calls, its
+// sub-agents' too) and API cost at list prices (its sub-agents' too).
+const IDLE_MS = 5 * 60 * 1000;
+
+// Price one assistant line (deduped by request id) into a run-like tally.
+function addUsage(run, o, seen) {
+  const msg = o.message;
+  if (!msg || !msg.usage || msg.model === '<synthetic>') return;
+  const id = o.requestId || msg.id;
+  if (id) { if (seen.has(id)) return; seen.add(id); }
+  const u = msg.usage;
+  const { w5, w1 } = cache.split(u);
+  run.usd += usage.costOf(msg.model || '', Number(u.input_tokens) || 0, Number(u.output_tokens) || 0, w5, w1, Number(u.cache_read_input_tokens) || 0);
+}
+
+// A sub-agent's transcript: its cost and tool calls, added to the run that started it.
+async function agentTally(file) {
+  const t = { usd: 0, a: 0 };
+  const seen = new Set(), tools = new Set();
+  let rl;
+  try { await fs.promises.access(file); rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity }); } catch (_) { return t; }
+  for await (const line of rl) {
+    if (!line.includes('"type":"assistant"') || line.length > 2_000_000) continue;
+    let o; try { o = JSON.parse(line); } catch (_) { continue; }
+    if (o.type !== 'assistant') continue;
+    addUsage(t, o, seen);
+    for (const b of (o.message && Array.isArray(o.message.content) ? o.message.content : [])) {
+      if (b && b.type === 'tool_use' && b.id && !tools.has(b.id)) { tools.add(b.id); t.a++; }
+    }
+  }
+  return t;
+}
+
 // Parse ONE transcript into its per-file tallies (day-independent, so the entry
 // stays valid as the window slides — a file is in or out by its mtime).
 async function parseFile(p, mtime) {
-  const r = { proj: '', prompts: 0, buckets: {}, samples: {}, skills: {} };
-  const hitSkill = (name, ts) => {
+  const r = { proj: '', prompts: 0, buckets: {}, samples: {}, skills: {}, runs: [] };
+  let run = null;           // the open skill run
+  let seen = new Set(), tools = new Set();
+  const closeRun = () => { if (run) { r.runs.push(run); run = null; } };
+  const openRun = (key, ts, skipId) => {
+    closeRun();
+    run = { s: key, t: ts, last: ts, ms: 0, a: 0, usd: 0, agents: [] };
+    seen = new Set(); tools = new Set(skipId ? [skipId] : []);
+  };
+  const hitSkill = (name, ts, skipId) => {
     const key = String(name).replace(/^\//, '');
     const e = r.skills[key] || (r.skills[key] = { c: 0, last: 0 });
     e.c++; if (ts > e.last) e.last = ts;
+    openRun(key, ts, skipId);
   };
   const rl = readline.createInterface({ input: fs.createReadStream(p), crlfDelay: Infinity });
   for await (const line of rl) {
-    // cheap prefilter: only parse lines that can matter (typed prompts / Skill calls)
+    // cheap prefilter: only parse lines that can matter (typed prompts / Skill
+    // calls; every line while a skill run is open, for its time and cost)
     const isUser = line.includes('"type":"user"');
     const isSkillCall = line.includes('"name":"Skill"');
-    if (!isUser && !isSkillCall) continue;
+    if (!isUser && !isSkillCall && !run) continue;
     if (line.length > 2_000_000) continue;
     let o; try { o = JSON.parse(line); } catch (_) { continue; }
     if (!r.proj && o.cwd) r.proj = path.basename(String(o.cwd));
-    const ts = o.timestamp ? Date.parse(o.timestamp) || mtime : mtime;
+    const stamped = o.timestamp ? Date.parse(o.timestamp) : 0;
+    const ts = stamped || mtime;
+    const content = o.message && Array.isArray(o.message.content) ? o.message.content : null;
 
-    if (isSkillCall && o.type === 'assistant' && o.message && Array.isArray(o.message.content)) {
-      for (const b of o.message.content) {
-        if (b && b.type === 'tool_use' && b.name === 'Skill' && b.input && b.input.skill) hitSkill(b.input.skill, ts);
+    // A typed prompt ends the open run before anything else on its line counts.
+    if (o.type === 'user' && o.message && !o.isMeta && !o.isSidechain) {
+      const t = userText(o.message);
+      if (t && !isInjected(t)) {
+        closeRun();
+        const cmd = t.match(CMD_RE);
+        if (cmd) { if (!BUILTIN_CMDS.has(cmd[1])) hitSkill(cmd[1], ts); continue; }   // slash-command turn → usage, not a habit
+        r.prompts++;
+        const k = classifyPrompt(t);
+        if (k) {
+          r.buckets[k] = (r.buckets[k] || 0) + 1;
+          const s = r.samples[k] || (r.samples[k] = []);
+          if (s.length < 2) s.push(t.replace(/\s+/g, ' ').slice(0, 140));
+        }
+        continue;
       }
     }
 
-    if (o.type !== 'user' || !o.message || o.isMeta) continue;
-    const t = userText(o.message);
-    if (!t || isInjected(t)) continue;
-    const cmd = t.match(CMD_RE);
-    if (cmd) { if (!BUILTIN_CMDS.has(cmd[1])) hitSkill(cmd[1], ts); continue; }   // slash-command turn → usage, not a habit
-    r.prompts++;
-    const k = classifyPrompt(t);
-    if (k) {
-      r.buckets[k] = (r.buckets[k] || 0) + 1;
-      const s = r.samples[k] || (r.samples[k] = []);
-      if (s.length < 2) s.push(t.replace(/\s+/g, ' ').slice(0, 140));
+    if (run && stamped && !o.isSidechain) {
+      const gap = stamped - run.last;
+      if (gap > 0 && gap <= IDLE_MS) run.ms += gap;
+      if (stamped > run.last) run.last = stamped;
     }
+
+    if (o.type === 'assistant' && content) {
+      let skill = null;
+      for (const b of content) {
+        if (b && b.type === 'tool_use' && b.name === 'Skill' && b.input && b.input.skill) skill = b;
+      }
+      if (run) {
+        addUsage(run, o, seen);
+        for (const b of content) if (b && b.type === 'tool_use' && b.id && b !== skill && !tools.has(b.id)) { tools.add(b.id); run.a++; }
+      }
+      if (skill) hitSkill(skill.input.skill, ts, skill.id);
+    }
+
+    // An Agent call's result names the sub-agent; its own transcript is priced below.
+    if (run && o.type === 'user' && o.toolUseResult && typeof o.toolUseResult.agentId === 'string' && /^[\w-]{4,64}$/.test(o.toolUseResult.agentId)) {
+      if (!run.agents.includes(o.toolUseResult.agentId)) run.agents.push(o.toolUseResult.agentId);
+    }
+  }
+  closeRun();
+  const subDir = path.join(path.dirname(p), path.basename(p, '.jsonl'), 'subagents');
+  for (const ru of r.runs) {
+    for (const id of ru.agents) {
+      const t = await agentTally(path.join(subDir, `agent-${id}.jsonl`));
+      ru.usd += t.usd; ru.a += t.a;
+    }
+    delete ru.agents; delete ru.last;
+    ru.usd = Math.round(ru.usd * 10000) / 10000;
   }
   return r;
 }
 
+const median = (xs) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+// Median minutes, actions and dollars per run, plus the total spent.
+function runStats(runs) {
+  if (!runs || !runs.length) return null;
+  return {
+    runs: runs.length,
+    minutes: Math.round(median(runs.map((x) => x.ms)) / 6000) / 10,
+    actions: median(runs.map((x) => x.a)),
+    usd: Math.round(median(runs.map((x) => x.usd)) * 100) / 100,
+    totalUsd: Math.round(runs.reduce((n, x) => n + x.usd, 0) * 100) / 100,
+  };
+}
+// Split a skill's runs at the time its file last changed: did the edit help?
+function splitAtEdit(runs, editedAt) {
+  if (!editedAt || !runs || !runs.length) return null;
+  return { editedAt, before: runStats(runs.filter((x) => x.t < editedAt)), after: runStats(runs.filter((x) => x.t >= editedAt)) };
+}
+
 // One in-process cache per file path; hydrated from disk on first scan.
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;   // 2: per-file skill runs
 const memo = new Map();   // cachePath -> { v, files: { [path]: { mtime, size, ...parseFile result } } }
 function loadCache(cachePath) {
   if (memo.has(cachePath)) return memo.get(cachePath);
@@ -176,6 +281,7 @@ async function scan(opts) {
   // aggregate the per-file tallies
   const buckets = {}; for (const k of Object.keys(BUCKET_META)) buckets[k] = { count: 0, samples: [] };
   const skills = new Map();
+  const runsBy = new Map();   // skill -> its runs inside the window
   const projSet = new Set(), sessSet = new Set();
   let prompts = 0;
   for (const f of files) {
@@ -186,6 +292,10 @@ async function scan(opts) {
     for (const [k, n] of Object.entries(e.buckets || {})) {
       buckets[k].count += n;
       for (const s of e.samples?.[k] || []) if (buckets[k].samples.length < 3) buckets[k].samples.push(s);
+    }
+    for (const ru of e.runs || []) {
+      if (ru.t < sinceMs) continue;
+      const list = runsBy.get(ru.s) || []; list.push(ru); runsBy.set(ru.s, list);
     }
     for (const [name, u] of Object.entries(e.skills || {})) {
       const agg = skills.get(name) || { count: 0, lastUsed: 0, projects: new Set() };
@@ -199,7 +309,10 @@ async function scan(opts) {
     .sort((a, b) => b.count - a.count);
 
   const skillUsage = {};
-  for (const [name, e] of skills) skillUsage[name] = { count: e.count, lastUsed: e.lastUsed, projects: [...e.projects].slice(0, 6) };
+  for (const [name, e] of skills) {
+    const runs = (runsBy.get(name) || []).map(({ t, ms, a, usd }) => ({ t, ms, a, usd }));
+    skillUsage[name] = { count: e.count, lastUsed: e.lastUsed, projects: [...e.projects].slice(0, 6), perRun: runStats(runs), runs };
+  }
 
   return {
     generatedAt: Date.now(), days,
@@ -273,4 +386,4 @@ function buildFixes(buckets, prompts) {
   return out;
 }
 
-module.exports = { scan, classifyPrompt, userText, isInjected, BUCKET_META };
+module.exports = { scan, classifyPrompt, userText, isInjected, runStats, splitAtEdit, IDLE_MS, BUCKET_META };

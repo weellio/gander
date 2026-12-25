@@ -186,6 +186,7 @@
       ctxAlertPct: j.ctxAlertPct === undefined ? 0.85 : Number(j.ctxAlertPct) || 0,
       usageAlertPct: j.usageAlertPct === undefined ? 90 : Number(j.usageAlertPct) || 0,
       coldMinK: j.coldMinK === undefined ? 100 : Number(j.coldMinK) || 0, coldCompact: !!j.coldCompact, coldCompactK: Number(j.coldCompactK) || 200,
+      checkupEvery: j.checkupEvery || 'daily',
       lullEnabled: j.lullEnabled !== false, lullSeconds: Number(j.lullSeconds) || 60, lullMaxMinutes: Number(j.lullMaxMinutes) || 10, lullHeld: Number(j.lullHeld) || 0,
       lessonMinCount: Number(j.lessonMinCount) || 3,
       ollamaUrl: j.ollamaUrl || '', lmstudioUrl: j.lmstudioUrl || '', gameNames: j.gameNames || '',
@@ -214,6 +215,7 @@
       ctxAlertPct: (Number(advCtxPctUI) || 0) / 100,
       usageAlertPct: Number(adv.usageAlertPct) || 0,
       coldMinK: Number(adv.coldMinK) || 0, coldCompact: !!adv.coldCompact, coldCompactK: Number(adv.coldCompactK) || 200,
+      checkupEvery: adv.checkupEvery || 'daily',
       lullEnabled: !!adv.lullEnabled, lullSeconds: Number(adv.lullSeconds) || 60, lullMaxMinutes: Number(adv.lullMaxMinutes) || 10,
       lessonMinCount: Math.max(2, Number(adv.lessonMinCount) || 3),
       ollamaUrl: String(adv.ollamaUrl || '').trim(), lmstudioUrl: String(adv.lmstudioUrl || '').trim(), gameNames: String(adv.gameNames || ''),
@@ -838,6 +840,10 @@
           <label class="cbrow">Send them after <input class="in num" type="number" min="15" max="600" bind:value={adv.lullSeconds} /> seconds with no new prompt</label>
           <label class="cbrow">Never hold one longer than <input class="in num" type="number" min="1" max="60" bind:value={adv.lullMaxMinutes} /> minutes</label>
           <div class="tg-hint">Low priority: a session finished, went idle, context or plan nearly full. Held ones arrive together as one pop-up. Questions, permissions, held commands, runaway cost, errors and same-file edits always arrive at once.{#if adv.lullHeld} Holding {adv.lullHeld} now.{/if}</div>
+
+          <div class="adv-group">🩺 Dr. Goose's checkup</div>
+          <label class="cbrow">Pop up with a checkup <select class="in" bind:value={adv.checkupEvery}><option value="daily">once a day</option><option value="weekly">once a week</option><option value="off">only when I ask</option></select></label>
+          <div class="tg-hint">Checks Gander, Claude's memory folders and your CLAUDE.md. Open it any time from the command palette (Ctrl+K) or the Health panel.</div>
 
           <div class="adv-group">Remote access</div>
           <label class="cbrow"><input type="checkbox" bind:checked={adv.allowRemote} /> Allow remote</label>

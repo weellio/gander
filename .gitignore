@@ -12,6 +12,7 @@ bridge/aoc-lessons.json
 bridge/aoc-lessons-cache.json
 bridge/aoc-permlearn.json
 bridge/aoc-planshare.json
+bridge/aoc-backups/
 
 # Captured stream-json samples (regenerated on demand)
 samples/*.jsonl

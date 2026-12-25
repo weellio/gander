@@ -18,7 +18,7 @@ const REPO = 'https://github.com/weellio/gander';
 const TICK_MS = 3000;
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
-const FILES = ['state', 'feed', 'usage', 'wake', 'projects', 'health', 'gpu', 'queue', 'safety', 'mcp-config', 'mod-status', 'datasets', 'briefings', 'routines', 'board', 'history', 'subagents', 'digest', 'lessons', 'patterns', 'suggestions', 'skills', 'skill-usage', 'processes', 'forensics', 'codex', 'inspect', 'session-meta', 'context-breakdown', 'transcript', 'github', 'search', 'replay', 'away', 'configs'];
+const FILES = ['state', 'feed', 'usage', 'wake', 'projects', 'health', 'gpu', 'queue', 'safety', 'mcp-config', 'mod-status', 'datasets', 'briefings', 'routines', 'board', 'history', 'subagents', 'digest', 'lessons', 'patterns', 'suggestions', 'skills', 'skill-usage', 'processes', 'forensics', 'codex', 'inspect', 'session-meta', 'context-breakdown', 'transcript', 'github', 'search', 'replay', 'away', 'configs', 'checkup'];
 const fx = {};
 let ready = null;
 function load() {
@@ -164,6 +164,8 @@ function route(p, q, method, body) {
       case 'search': { const s = fx.search; return { ...s, q: (body && body.q) || '' }; }
       case 'away': { const since = Number(q.get('since')) || 0; const now = Date.now(); return { ...fx.away, since, now, minutes: since ? Math.round((now - since) / 60000) : 0 }; }
       case 'health': return fx.health;
+      case 'checkup': return { ...fx.checkup, generatedAt: Date.now() };
+      case 'checkup/due': return { every: 'daily', due: true, lastAt: null };
       case 'briefings': return fx.briefings;
       case 'datasets': return fx.datasets;
       case 'skill-usage': return fx['skill-usage'];
@@ -181,6 +183,7 @@ function route(p, q, method, body) {
   if (p === 'queue') return { ok: true, demo: true, ...fx.queue };
   if (p === 'routines') return { ok: true, demo: true, ...fx.routines };
   if (p === 'templates' || p === 'templates/delete') return { ok: true, demo: true, templates: fx.configs.templates.templates };
+  if (p === 'checkup/fix' && fx.checkup) { const c = JSON.parse(JSON.stringify(fx.checkup)); for (const g of c.groups) for (const k of g.checks) if (k.fix === (body && body.fix)) { k.status = 'ok'; k.detail = 'fixed (demo)'; delete k.fix; delete k.hint; } c.summary.ok += 1; c.summary.warn -= 1; fx.checkup = c; return { ok: true, demo: true, fixed: 12, files: ['a.md', 'b.md'], checkup: c }; }
   if (p === 'launch') return { ok: true, demo: true, pid: 0, note: 'demo' };
   if (p === 'component-generate') return { ok: true, demo: true, body: '# demo\n\nInstall Gander to generate a real component here.' };
   return { ok: true, demo: true };

@@ -250,5 +250,104 @@
     "date_added": "2026-12-10",
     "status": "adopted",
     "applied_where": "gander_queue_task in bridge/server.js (connectorQueue); proposed status in bridge/queue.js; Needs You card Queue it / Drop; Settings -> Claude connector -> Tasks from claude.ai and Claude Duet (off / ask / run). Reply to a waiting session was already gander_poke."
+  },
+  {
+    "id": "mem-01",
+    "idea": "Memory health check: MEMORY.md size against the load cap (first 200 lines or 25 KB), garbled text, index links to missing files, files missing from the index, [[links]] to no memory.",
+    "source_title": "The components of agent memory (Anthropic research, 2026-11-06)",
+    "source_url": "https://www.anthropic.com/research/components-of-agent-memory",
+    "date_added": "2026-12-16",
+    "status": "adopted",
+    "applied_where": "Dr. Goose's checkup (web/src/lib/DoctorGoose.svelte, bridge/memhealth.js, /api/checkup): daily pop-up, Repair and Fix links with backups."
+  },
+  {
+    "id": "mem-02",
+    "idea": "Stale-note check (\"dreaming\" lite): flag memory notes that name files, functions, ports or paths that no longer exist, like the CLAUDE.md dead-weight audit does for CLAUDE.md.",
+    "source_title": "The components of agent memory (Anthropic research, 2026-11-06)",
+    "source_url": "https://www.anthropic.com/research/components-of-agent-memory",
+    "date_added": "2026-12-16",
+    "status": "later",
+    "applied_where": "Extend the CLAUDE.md audit to .claude/memory/*.md."
+  },
+  {
+    "id": "mem-03",
+    "idea": "Memory read-rate from transcripts: which memory files sessions actually read, and which nobody read in 30 days (prune or fold into the index).",
+    "source_title": "The components of agent memory (Anthropic research, 2026-11-06)",
+    "source_url": "https://www.anthropic.com/research/components-of-agent-memory",
+    "date_added": "2026-12-16",
+    "status": "later",
+    "applied_where": "lessons.js transcript pass; Memory panel column."
+  },
+  {
+    "id": "mem-04",
+    "idea": "Nightly memory review (dreaming): a scheduled headless pass that checks notes against recent transcripts and proposes fixes, merges and moves; propose-only, you approve.",
+    "source_title": "The components of agent memory (Anthropic research, 2026-11-06)",
+    "source_url": "https://www.anthropic.com/research/components-of-agent-memory",
+    "date_added": "2026-12-16",
+    "status": "later",
+    "applied_where": "Gander routines; costs plan usage."
+  },
+  {
+    "id": "mem-05",
+    "idea": "Mark facts as verified or unconfirmed with a last-checked date; measure whether a promoted rule helped.",
+    "source_title": "The components of agent memory (Anthropic research, 2026-11-06)",
+    "source_url": "https://www.anthropic.com/research/components-of-agent-memory",
+    "date_added": "2026-12-16",
+    "status": "later",
+    "applied_where": "Lessons already measures promoted rules; extend to memory notes."
+  },
+  {
+    "id": "sl-01",
+    "idea": "Cost per skill run: for each skill, the median active minutes, actions and dollars per invocation (from the Skill call or /command to the next prompt), over the last 30 days. Ranks which skills are worth optimizing.",
+    "source_title": "Stop Building Claude Skills. Run Skill Loops Instead (Nate Herk) + his skill-loop.zip",
+    "source_url": "https://www.youtube.com/watch?v=79WJ0YNDY6E",
+    "date_added": "2026-12-24",
+    "status": "adopted",
+    "applied_where": "Skills (all projects): Per run column + Sort menu. bridge/patterns.js measures each run in the same cached transcript scan as Used·30d, priced with bridge/usage.js."
+  },
+  {
+    "id": "sl-02",
+    "idea": "Before and after a skill edit: when a SKILL.md changes, split that skill's run stats at the change so every edit (by hand or by a skill loop) shows whether it got faster and cheaper. Passive, no extra runs.",
+    "source_title": "Stop Building Claude Skills. Run Skill Loops Instead (Nate Herk) + his skill-loop.zip",
+    "source_url": "https://www.youtube.com/watch?v=79WJ0YNDY6E",
+    "date_added": "2026-12-24",
+    "status": "adopted",
+    "applied_where": "Skills (all projects): Since edit column. Splits run stats at the skill file's last-changed date (newest copy of that name). No history of older edits is kept."
+  },
+  {
+    "id": "sl-03",
+    "idea": "Start small: measure the context a skill run starts with, and flag skills that would gain from context: fork plus a small runner agent with no connectors (Nate: 117K to 55K start tokens, 40-60% cheaper on short skills).",
+    "source_title": "Stop Building Claude Skills. Run Skill Loops Instead (Nate Herk) + his skill-loop.zip",
+    "source_url": "https://www.youtube.com/watch?v=79WJ0YNDY6E",
+    "date_added": "2026-12-24",
+    "status": "later",
+    "applied_where": "Proposed: a column in sl-01, and a line in the context-audit skill."
+  },
+  {
+    "id": "sl-04",
+    "idea": "A \"Loop it\" button on an expensive skill that queues a skill-loop session on it (only when a skill-loop skill is installed).",
+    "source_title": "Stop Building Claude Skills. Run Skill Loops Instead (Nate Herk) + his skill-loop.zip",
+    "source_url": "https://www.youtube.com/watch?v=79WJ0YNDY6E",
+    "date_added": "2026-12-24",
+    "status": "later",
+    "applied_where": "Proposed: Skills panel button that adds a task to the queue."
+  },
+  {
+    "id": "sl-05",
+    "idea": "Price each model version on its own (Opus 5.5 is $4/$20, cache hit $0.20; Haiku 5.5 is 5x past 100K-token prompts). The zip's prices.json showed Gander was still on the old $15/$75 Opus rate.",
+    "source_title": "Stop Building Claude Skills. Run Skill Loops Instead (Nate Herk) + his skill-loop.zip",
+    "source_url": "https://www.youtube.com/watch?v=79WJ0YNDY6E",
+    "date_added": "2026-12-24",
+    "status": "adopted",
+    "applied_where": "bridge/usage.js PRICING: one row per version, longest key wins; replay.js uses the same lookup."
+  },
+  {
+    "id": "sl-06",
+    "idea": "Blind LLM judges comparing before and after outputs.",
+    "source_title": "Stop Building Claude Skills. Run Skill Loops Instead (Nate Herk) + his skill-loop.zip",
+    "source_url": "https://www.youtube.com/watch?v=79WJ0YNDY6E",
+    "date_added": "2026-12-24",
+    "status": "rejected",
+    "applied_where": "Not for Gander: it measures and never calls a model on its own. It stays the skill-loop skill's job."
   }
 ]

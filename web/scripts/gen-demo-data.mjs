@@ -269,7 +269,16 @@ write('skills.json', {
   ],
   projects: [{ name: 'Global (user)', path: 'C:/Users/demo', global: true }, { name: 'web-shop', path: 'D:/code/web-shop', global: false }, { name: 'api-gateway', path: 'D:/code/api-gateway', global: false }, { name: 'docs-site', path: 'D:/code/docs-site', global: false }, { name: 'mobile-app', path: 'D:/code/mobile-app', global: false }],
 });
-write('skill-usage.json', { days: 30, generatedAt: 0, skillUsage: { 'browser-verify': { count: 12, lastUsedAgo: 3600000, projects: ['web-shop', 'docs-site'] }, 'ship-it': { count: 7, lastUsedAgo: 86400000, projects: ['web-shop', 'api-gateway'] }, deploy: { count: 3, lastUsedAgo: 2 * 86400000, projects: ['web-shop'] } } });
+// Per run: median cost / active minutes / actions. Since edit: the same split at the file's last change.
+const runStat = (runs, usd, minutes, actions) => ({ runs, usd, minutes, actions, totalUsd: Math.round(runs * usd * 100) / 100 });
+write('skill-usage.json', { days: 30, generatedAt: 0, idleMinutes: 5, skillUsage: {
+  'browser-verify': { count: 12, lastUsedAgo: 3600000, projects: ['web-shop', 'docs-site'], perRun: runStat(12, 0.92, 6.5, 31),
+    sinceEdit: { editedAgo: 9 * 86400000, before: runStat(5, 1.41, 9.8, 47), after: runStat(7, 0.74, 5.1, 24) } },
+  'ship-it': { count: 7, lastUsedAgo: 86400000, projects: ['web-shop', 'api-gateway'], perRun: runStat(7, 0.38, 3.2, 14),
+    sinceEdit: { editedAgo: 3 * 86400000, before: runStat(5, 0.35, 3, 13), after: runStat(2, 0.44, 3.6, 16) } },
+  deploy: { count: 3, lastUsedAgo: 2 * 86400000, projects: ['web-shop'], perRun: runStat(3, 2.15, 14, 58),
+    sinceEdit: { editedAgo: 40 * 86400000, before: null, after: runStat(3, 2.15, 14, 58) } },
+} });
 write('processes.json', { processes: state.procs.map((p) => ({ ...p, started: '' })), generatedAt: '' });
 write('forensics.json', {
   days: 14,
@@ -328,6 +337,8 @@ write('replay.json', { ok: true, project: 'web-shop', sessionId: S1, durationMs:
   { t: 31 * MIN, kind: 'tool', state: 'testing', label: 'Bash npm test -- cart', tokens: 1900000, costUSD: 3.9 },
   { t: 37 * MIN, kind: 'text', state: 'coding', label: 'Coupon field added; running the cart tests now.', tokens: 2300000, costUSD: 4.82 },
 ] });
+// 🩺 Dr. Goose's checkup: mostly healthy, two things to look at, one with a fix
+write('checkup.json', {"every": "daily", "generatedAt": 0, "groups": [{"title": "Gander", "checks": [{"id": "cli", "label": "claude CLI", "status": "ok", "detail": "2.4.1 · up to date"}, {"id": "events", "label": "Hook events arriving", "status": "ok", "detail": "last event 4 s ago"}, {"id": "roots", "label": "Project folders", "status": "ok", "detail": "3 roots, 12 projects"}, {"id": "dispatch", "label": "Dispatch", "status": "ok", "detail": "ready"}, {"id": "telegram", "label": "Telegram", "status": "off", "detail": "not set up"}]}, {"title": "Memory · my-app", "folder": "/home/demo/.claude/projects/my-app/memory", "checks": [{"id": "mem-index-size", "label": "Memory index size", "status": "warn", "detail": "21.9 KB, 131 lines: 88% of what a session loads (25 KB or 200 lines)", "hint": "Shorten index lines: move details into the notes they point to, and keep one line per note."}, {"id": "mem-garbled", "label": "Garbled characters", "status": "ok", "detail": "none"}, {"id": "mem-index-links", "label": "Index matches the notes", "status": "ok", "detail": "42 links, 42 notes, all matched"}, {"id": "mem-wikilinks", "label": "Links between notes", "status": "warn", "detail": "12 of 88 [[links]] point at no note (12 have an obvious match): deploy-steps → deploy_steps, api-keys → api_keys", "hint": "Fix links points each one at the note it clearly meant (hyphen vs underscore). The rest are left alone.", "fix": "fix-wikilinks"}, {"id": "mem-big-notes", "label": "Note sizes", "status": "ok", "detail": "42 notes, none over 40 KB"}, {"id": "mem-frontmatter", "label": "Every note has a name and description", "status": "ok", "detail": "all 42"}]}, {"title": "Instructions", "checks": [{"id": "claude-md-size", "label": "CLAUDE.md length", "status": "ok", "detail": "48 lines, 3.1 KB, loaded into every session"}]}], "summary": {"ok": 9, "warn": 2, "fail": 0, "off": 1, "total": 12}});
 write('away.json', { since: 0, now: 0, minutes: 0, finished: [], failed: [], waiting: [{ project: 'api-gateway', name: 'api-gateway', why: 'wants to run Bash: npm publish --access public' }], queue: { done: 1, failed: 0, review: 0, inReview: 0 }, collisions: 0, dangers: 0, blocked: 0, headline: '1 needs you', quiet: false, held: 1 });
 write('configs.json', {
   license: { licensed: true, mode: 'demo' },

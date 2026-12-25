@@ -1,5 +1,5 @@
 <script>
-  let { open = $bindable(false) } = $props();
+  let { open = $bindable(false), onCheckup } = $props();
   let _w = false;
   $effect(() => { if (open && !_w) load(); _w = open; });
 
@@ -66,6 +66,7 @@
     <div class="hd">
       <strong>Gander Health</strong>
       <div class="hdr">
+        {#if onCheckup}<button class="select" onclick={onCheckup}>🩺 Dr. Goose</button>{/if}
         <button class="select" onclick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
         <button class="x" onclick={closePanel} aria-label="Close">✕</button>
       </div>

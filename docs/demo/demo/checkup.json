@@ -1,0 +1,104 @@
+{
+ "every": "daily",
+ "generatedAt": 0,
+ "groups": [
+  {
+   "title": "Gander",
+   "checks": [
+    {
+     "id": "cli",
+     "label": "claude CLI",
+     "status": "ok",
+     "detail": "2.4.1 · up to date"
+    },
+    {
+     "id": "events",
+     "label": "Hook events arriving",
+     "status": "ok",
+     "detail": "last event 4 s ago"
+    },
+    {
+     "id": "roots",
+     "label": "Project folders",
+     "status": "ok",
+     "detail": "3 roots, 12 projects"
+    },
+    {
+     "id": "dispatch",
+     "label": "Dispatch",
+     "status": "ok",
+     "detail": "ready"
+    },
+    {
+     "id": "telegram",
+     "label": "Telegram",
+     "status": "off",
+     "detail": "not set up"
+    }
+   ]
+  },
+  {
+   "title": "Memory · my-app",
+   "folder": "/home/demo/.claude/projects/my-app/memory",
+   "checks": [
+    {
+     "id": "mem-index-size",
+     "label": "Memory index size",
+     "status": "warn",
+     "detail": "21.9 KB, 131 lines: 88% of what a session loads (25 KB or 200 lines)",
+     "hint": "Shorten index lines: move details into the notes they point to, and keep one line per note."
+    },
+    {
+     "id": "mem-garbled",
+     "label": "Garbled characters",
+     "status": "ok",
+     "detail": "none"
+    },
+    {
+     "id": "mem-index-links",
+     "label": "Index matches the notes",
+     "status": "ok",
+     "detail": "42 links, 42 notes, all matched"
+    },
+    {
+     "id": "mem-wikilinks",
+     "label": "Links between notes",
+     "status": "warn",
+     "detail": "12 of 88 [[links]] point at no note (12 have an obvious match): deploy-steps → deploy_steps, api-keys → api_keys",
+     "hint": "Fix links points each one at the note it clearly meant (hyphen vs underscore). The rest are left alone.",
+     "fix": "fix-wikilinks"
+    },
+    {
+     "id": "mem-big-notes",
+     "label": "Note sizes",
+     "status": "ok",
+     "detail": "42 notes, none over 40 KB"
+    },
+    {
+     "id": "mem-frontmatter",
+     "label": "Every note has a name and description",
+     "status": "ok",
+     "detail": "all 42"
+    }
+   ]
+  },
+  {
+   "title": "Instructions",
+   "checks": [
+    {
+     "id": "claude-md-size",
+     "label": "CLAUDE.md length",
+     "status": "ok",
+     "detail": "48 lines, 3.1 KB, loaded into every session"
+    }
+   ]
+  }
+ ],
+ "summary": {
+  "ok": 9,
+  "warn": 2,
+  "fail": 0,
+  "off": 1,
+  "total": 12
+ }
+}

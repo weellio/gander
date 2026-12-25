@@ -14,16 +14,47 @@ const readline = require('readline');
 const cache = require('./cache');   // cache-write prices by lifetime + cold-cache tracking
 
 // ---------------------------------------------------------------------------
-// PRICING — USD per 1,000,000 tokens. Edit here to update rates.
-// Matched against the model id by substring (first hit wins). Unknown -> sonnet.
+// PRICING — USD per 1,000,000 tokens, from platform.claude.com/docs/en/about-claude/pricing
+// (read 2026-12-24). One row per model version; the LONGEST key found in the
+// model id wins ("opus-5-5" beats "opus-5" beats "opus"). The bare family keys
+// price a version this table does not know yet at the newest known rate.
+// cacheWrite is a 5-minute write, cacheWrite1h a 1-hour one. Unknown -> $0.
 // ---------------------------------------------------------------------------
+const row = (input, output, cacheWrite, cacheWrite1h, cacheRead) => ({ input, output, cacheWrite, cacheWrite1h, cacheRead });
 const PRICING = {
-  // cacheWrite is a 5-minute write (1.25x input); cacheWrite1h a 1-hour one (2x input).
-  opus:   { input: 15, output: 75, cacheWrite: 18.75, cacheWrite1h: 30, cacheRead: 1.50 },
-  sonnet: { input: 3,  output: 15, cacheWrite: 3.75,  cacheWrite1h: 6,  cacheRead: 0.30 },
-  haiku:  { input: 1,  output: 5,  cacheWrite: 1.25,  cacheWrite1h: 2,  cacheRead: 0.10 },
-  fable:  { input: 10, output: 50, cacheWrite: 12.50, cacheWrite1h: 20, cacheRead: 1.00 },  // Fable 5 / Mythos 5
+  'fable-5-2':  row(8, 40, 10, 16, 0.20),
+  'fable-5-1':  row(10, 50, 12.5, 20, 0.25),
+  'fable-5':    row(10, 50, 12.5, 20, 1.00),
+  'opus-5-6':   row(4, 20, 5, 8, 0.20),
+  'opus-5-5':   row(4, 20, 5, 8, 0.20),
+  'opus-5':     row(5, 25, 6.25, 10, 0.50),
+  'opus-4-8':   row(5, 25, 6.25, 10, 0.50),
+  'opus-4-7':   row(5, 25, 6.25, 10, 0.50),
+  'opus-4-6':   row(5, 25, 6.25, 10, 0.50),
+  'opus-4-5':   row(5, 25, 6.25, 10, 0.50),
+  'opus-4':     row(15, 75, 18.75, 30, 1.50),   // Opus 4 and 4.1
+  '3-opus':     row(15, 75, 18.75, 30, 1.50),
+  'sonnet-5-6': row(2, 10, 2.5, 4, 0.10),
+  'sonnet-5-5': row(2, 10, 2.5, 4, 0.10),
+  'sonnet-5':   row(2, 10, 2.5, 4, 0.20),
+  'sonnet-4':   row(3, 15, 3.75, 6, 0.30),      // Sonnet 4, 4.5, 4.6
+  '3-5-sonnet': row(3, 15, 3.75, 6, 0.30),
+  '3-7-sonnet': row(3, 15, 3.75, 6, 0.30),
+  'haiku-5-5':  row(0.10, 0.50, 0.125, 0.20, 0.01),  // prompts over 100K tokens: 5x (see rateFor)
+  'haiku-4-5':  row(1, 5, 1.25, 2, 0.10),
+  '3-5-haiku':  row(0.80, 4, 1, 1.6, 0.08),
+  '3-haiku':    row(0.25, 1.25, 0.30, 0.50, 0.03),
+  // a newer version than the rows above: the newest known rate of its family
+  fable:  row(8, 40, 10, 16, 0.20),
+  opus:   row(4, 20, 5, 8, 0.20),
+  sonnet: row(2, 10, 2.5, 4, 0.10),
+  haiku:  row(0.10, 0.50, 0.125, 0.20, 0.01),
 };
+// a key must not run on into more digits: "fable-5-20260101" is Fable 5, not Fable 5.2
+const KEYS = Object.keys(PRICING).sort((a, b) => b.length - a.length).map((k) => [k, new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?!\\d)')]);
+// Haiku 5.5 charges a whole request 5x when its prompt (input + cache read + cache write) passes 100K tokens.
+const HAIKU55_BIG = 100000;
+const times = (r, k) => ({ input: r.input * k, output: r.output * k, cacheWrite: r.cacheWrite * k, cacheWrite1h: r.cacheWrite1h * k, cacheRead: r.cacheRead * k });
 const ZERO = { input: 0, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 };
 
 // Optional per-model price overrides from bridge/aoc-config.json, so non-Anthropic
@@ -50,18 +81,20 @@ function normRate(r) {
   };
 }
 
-function rateFor(model, overrides) {
-  const m = String(model || '').toLowerCase();
+// promptTokens (optional): the request's input + cache read + cache write, for
+// Haiku 5.5's large-prompt rate. Callers that only know a session total leave it out.
+function rateFor(model, overrides, promptTokens) {
+  const m = String(model || '').toLowerCase().replace(/mythos/g, 'fable');   // Mythos is priced as Fable
   if (overrides) {
     for (const key of Object.keys(overrides)) {
       if (key && m.includes(String(key).toLowerCase())) return normRate(overrides[key]);
     }
   }
-  if (m.includes('opus')) return PRICING.opus;
-  if (m.includes('sonnet')) return PRICING.sonnet;
-  if (m.includes('haiku')) return PRICING.haiku;
-  if (m.includes('fable') || m.includes('mythos')) return PRICING.fable;
-  return ZERO;   // non-Claude / local / unknown → unpriced unless set in config.pricing
+  const hit = KEYS.find(([, re]) => re.test(m));
+  if (!hit) return ZERO;
+  const key = hit[0];   // non-Claude / local / unknown → unpriced unless set in config.pricing
+  const r = PRICING[key];
+  return key === 'haiku-5-5' && promptTokens > HAIKU55_BIG ? times(r, 5) : r;
 }
 
 // Context window (tokens) per model — for the "how full / near auto-compact" gauge.
@@ -94,7 +127,7 @@ function whatIf(s) {
 // w5 / w1: cache-write tokens by lifetime (5-minute / 1-hour). They are priced
 // apart because a 1-hour write costs 2x input against 1.25x.
 function costOf(model, input, output, w5, w1, cacheRead, overrides) {
-  const r = rateFor(model, overrides);
+  const r = rateFor(model, overrides, input + w5 + w1 + cacheRead);
   return (
     (input / 1e6) * r.input +
     (output / 1e6) * r.output +
@@ -526,4 +559,4 @@ function summary() {
   return _cache || emptyShape();
 }
 
-module.exports = { summary, summaryAsync, PRICING, rateFor, whatIf };
+module.exports = { summary, summaryAsync, PRICING, rateFor, costOf, whatIf };

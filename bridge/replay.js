@@ -19,7 +19,7 @@ const readline = require('readline');
 // Reuse the shipped tool → dashboard-state mapping + human detail strings.
 const { stateForTool, detailForTool } = require('./parser.js');
 // Reuse the shipped price table (USD per 1M tokens, keyed by model-family substring).
-const { PRICING } = require('./usage.js');
+const usagePricing = require('./usage.js');
 const cacheMath = require('./cache.js');
 
 const SESSION_ID_RE = /^[\w-]+$/;
@@ -28,17 +28,13 @@ const MAX_EVENTS = 2000;   // keep the FIRST 2000, then one synthetic truncation
 const LABEL_CAP = 90;
 
 // ── Pricing (same scheme as usage.js: case-insensitive substring, unknown = $0) ──
-function rateFor(model) {
-  const m = String(model || '').toLowerCase();
-  for (const key of Object.keys(PRICING)) {
-    if (m.includes(key)) return PRICING[key];
-  }
-  if (m.includes('mythos')) return PRICING.fable; // usage.js prices Mythos as Fable
-  return null; // unknown / local model → unpriced
+function rateFor(model, promptTokens) {
+  const r = usagePricing.rateFor(model, null, promptTokens);
+  return r.input || r.output ? r : null; // unknown / local model → unpriced
 }
 
 function costOf(model, u) {
-  const r = rateFor(model);
+  const r = rateFor(model, u.input + u.cacheWrite + u.cacheRead);
   if (!r) return 0;
   return (
     (u.input / 1e6) * r.input +

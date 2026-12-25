@@ -18,6 +18,7 @@
   import GpuPanel from './lib/GpuPanel.svelte';
   import SafetyPanel from './lib/SafetyPanel.svelte';
   import AwayCard from './lib/AwayCard.svelte';
+  import DoctorGoose from './lib/DoctorGoose.svelte';
   import ReplayPanel from './lib/ReplayPanel.svelte';
   import ActionImages from './lib/ActionImages.svelte';
   import ProjectsSidebar from './lib/ProjectsSidebar.svelte';
@@ -279,6 +280,7 @@
     { title: "You're set 🎉", body: 'Click any agent to read its task, reply, stop it, or drop an image to ask about. Replay this tour anytime: press / → “Take the tour”.' },
   ];
   let paletteOpen = $state(false);
+  let doctorOpen = $state(false);
   let focusReq = $state(null);
   function onGlobalKey(e) {
     const tag = (e.target && e.target.tagName) || '';
@@ -300,6 +302,7 @@
       { label: 'Search', sub: 'panel', action: () => openP('search') },
       { label: 'Activity feed', sub: 'panel', action: () => openP('feed') },
       { label: 'Health / status', sub: 'panel', action: () => openP('health') },
+      { label: "Dr. Goose's checkup — what is healthy, what needs a look (memory too)", sub: 'checkup', action: () => (doctorOpen = true) },
       { label: 'Sources — every API, site and feed your projects talk to', sub: 'panel', action: () => openP('sources') },
       { label: 'New task — start a session on a goal', sub: 'launch', action: () => (newTaskOpen = true) },
       { label: 'Task queue — line up goals, auto-start on free slots', sub: 'panel', action: () => openP('queue') },
@@ -621,7 +624,8 @@
   <LessonsPanel bind:open={panels.lessons} />
   <GpuPanel bind:open={panels.gpu} />
   <SafetyPanel bind:open={panels.safety} />
-  <HealthPanel bind:open={panels.health} />
+  <HealthPanel bind:open={panels.health} onCheckup={() => { panels.health = false; doctorOpen = true; }} />
+  <DoctorGoose bind:open={doctorOpen} onHealth={() => openP('health')} />
   <ProcessesPanel bind:open={panels.procs} />
   <SourcesPanel bind:open={panels.sources} />
   <SuggestionsPanel bind:open={panels.tune} />

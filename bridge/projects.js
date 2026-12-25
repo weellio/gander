@@ -374,10 +374,11 @@ function skillsIndex() {
   for (const p of projs) {
     const isGlobal = (p.sources || []).includes('global');
     for (const name of new Set(p.skills || [])) {
-      let summary = '';
+      let summary = '', editedAt = 0;
       const r = readComponent('skill', name, p.path);
       if (r && r.content) summary = frontmatterDescription(r.content);
-      skills.push({ name, project: p.name, projectPath: p.path, global: isGlobal, summary });
+      if (r && r.path) { try { editedAt = Math.round(fs.statSync(r.path).mtimeMs); } catch (_) {} }   // when its file last changed
+      skills.push({ name, project: p.name, projectPath: p.path, global: isGlobal, summary, editedAt });
     }
   }
   skills.sort((a, b) => (a.global === b.global ? 0 : a.global ? -1 : 1) || a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
