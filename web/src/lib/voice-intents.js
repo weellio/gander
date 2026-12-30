@@ -123,6 +123,7 @@ function splitProjectAndGoal(rest, projects) {
 // ctx: { projects: [{name, cwd}], sessions: [{id, name, project, state, needsYou, permId}], currentProject: name|'' }
 export function parse(command, ctx = {}) {
   const t = normalize(command);
+  const raw = String(command || '').trim().replace(/\s+/g, ' ');   // what the router gets: the words as heard
   const projects = ctx.projects || [];
   const sessions = ctx.sessions || [];
   if (!t) return { kind: 'none', say: 'I did not catch a command.' };
@@ -169,7 +170,7 @@ export function parse(command, ctx = {}) {
     if (parts) { const s = matchSession(parts[1], sessions); if (s) { session = s; rest = parts[2]; } }
     if (!session) { const w = /^([a-z0-9 _-]{2,30}?)\s+(.+)$/.exec(rest); if (w) { const s = matchSession(w[1], sessions); if (s && squash(w[1]).length >= 3) { session = s; rest = w[2]; } } }
     if (!session) { const waiting = sessions.filter((x) => x.needsYou); if (waiting.length === 1) session = waiting[0]; else if (sessions.length === 1) session = sessions[0]; }
-    if (!session) return { kind: 'none', say: waitingList(sessions) ? `Who should I tell? ${waitingList(sessions)}` : 'Which session?' };
+    if (!session) return { kind: 'none', route: true, routeText: raw, say: waitingList(sessions) ? `Who should I tell? ${waitingList(sessions)}` : 'Which session?' };
     if (!rest) return { kind: 'reply', session, text: '', ask: 'text', say: `What should I tell ${session.name || session.project}?` };
     return { kind: 'reply', session, text: rest, needsConfirm: true, say: `Tell ${session.name || session.project}: ${rest}?` };
   }
@@ -197,7 +198,50 @@ export function parse(command, ctx = {}) {
     return { kind: 'none', say: `I do not know how to open ${what}.` };
   }
   if (/^(?:help|what can (?:i|you) (?:say|do))$/.test(t)) return { kind: 'help', say: 'Try: start a session in a project and a goal. Queue a task. Reply to a session. Allow or deny. Stop a session. Status. Who needs me. Open settings.' };
-  return { kind: 'none', say: `I did not understand: ${t}. Say help for what I know.` };
+  // Not a command the grammar knows: hand the whole phrase to the router (Talk to Gander), which works out the window.
+  return { kind: 'none', route: true, routeText: raw, say: `I did not understand: ${t}. Say help for what I know.` };
+}
+
+// ── Talk to Gander: the router's plan, spoken ──
+// A plan item: { text, target: { kind: 'session', name } | { kind: 'new', project } | null, choices: [{ sessionId, name, title }] }
+const spokenName = (s) => String(s || '').replace(/\s*[·•|]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+export function targetLabel(target) {
+  if (!target) return '';
+  if (target.kind === 'new') return `new session in ${target.project || 'a new folder'}`;
+  return spokenName(target.name || target.project || 'that session');
+}
+// "plumetail: the satellite tracker needs a moon layer. darkweb e0a4: the menu font is too small. Send?"
+export function routeReadBack(items = []) {
+  const parts = items.filter((i) => i && i.target).map((i) => `${targetLabel(i.target)}: ${String(i.text || '').trim().replace(/[.?!]+$/, '')}`);
+  return parts.length ? parts.join('. ') + '. Send?' : 'Nothing to send.';
+}
+// "Which window for the menu font is too small: darkweb e0a4 or darkweb 8992?"
+export function whichWindowSentence(item) {
+  const names = ((item && item.choices) || []).map((c) => spokenName(c.name || c.title)).filter(Boolean);
+  const text = String((item && item.text) || '').trim().replace(/[.?!]+$/, '');
+  return names.length ? `Which window for ${text}: ${names.join(' or ')}?` : `Which window for ${text}? Pick one on screen.`;
+}
+const ORDINALS = { first: 0, one: 0, '1': 0, '1st': 0, second: 1, two: 1, to: 1, too: 1, '2': 1, '2nd': 1, third: 2, three: 2, '3': 2, '3rd': 2, fourth: 3, four: 3, '4': 3, '4th': 3 };
+// The spoken answer to "which window?" -> one of the choices, or null when it does not pick exactly one.
+export function matchChoice(spoken, choices = []) {
+  const t = normalize(spoken).replace(/^(the|use|send it to|send to|go with|pick|number)\s+/, '').replace(/\s+(one|window|session)$/, '').trim();
+  if (!t || !choices.length) return null;
+  if (t in ORDINALS) return choices[ORDINALS[t]] || null;
+  if (/^(last|the last)$/.test(t)) return choices[choices.length - 1];
+  let best = [], score = 0;
+  choices.forEach((c) => {
+    let sc = 0;
+    for (const cand of [spokenName(c.name), c.project, c.title]) sc = Math.max(sc, nameScore(t, cand || ''));
+    // a tail like "e0a4" or the session's short id said alone
+    const tail = spokenName(c.name).split(' ').pop();
+    if (tail && tail.length >= 3 && squash(t).endsWith(squash(tail))) sc = Math.max(sc, 4);
+    // a few words of the title: "the service worker one"
+    const tw = normalize(c.title).split(' ').filter((w) => w.length > 3);
+    const hits = normalize(t).split(' ').filter((w) => w.length > 3 && tw.includes(w)).length;
+    if (hits) sc = Math.max(sc, Math.min(3, 1 + hits));
+    if (sc > score) { score = sc; best = [c]; } else if (sc && sc === score) best.push(c);
+  });
+  return best.length === 1 ? best[0] : null;
 }
 
 function waitingList(sessions) {

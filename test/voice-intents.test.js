@@ -94,3 +94,38 @@ test('isYes / isNo and the spoken summaries', () => {
   assert.match(V.needsSentence(sessions), /Moss: Use the venv\?\. Jen\./);
   assert.equal(V.needsSentence([sessions[1]]), 'Nothing needs you right now.');
 });
+
+test('route: phrases the grammar cannot place go to the router (Talk to Gander), with the words to route', () => {
+  let i = V.parse('the satellite tracker needs a moon layer', ctx);
+  assert.equal(i.kind, 'none'); assert.equal(i.route, true);
+  assert.equal(i.routeText, 'the satellite tracker needs a moon layer');
+  assert.match(i.say, /did not understand/, 'the old answer stays for callers that do not route');
+  i = V.parse('tell the satellite one to add a moon layer', ctx);
+  assert.equal(i.kind, 'none'); assert.equal(i.route, true);
+  assert.equal(i.routeText, 'tell the satellite one to add a moon layer', 'the whole command, not just the message');
+  i = V.parse('reply yes', ctx);
+  assert.equal(i.route, true); assert.match(i.say, /Moss, Jen/);
+  assert.equal(V.parse('tell moss to use the venv', ctx).route, undefined, 'a known session is not routed');
+  assert.equal(V.parse('open settings', ctx).route, undefined);
+  assert.equal(V.parse('stop nobody', ctx).route, undefined, 'only the fallback and tell-with-no-session route');
+});
+
+test('route: the plan read back, the which-window question, and the spoken answer', () => {
+  const items = [
+    { id: 'i1', text: 'the satellite tracker needs a moon layer', target: { kind: 'session', sessionId: 'a', name: 'plumetail', project: 'plumetail' } },
+    { id: 'i2', text: 'the cribbage menu font is too small.', target: { kind: 'session', sessionId: 'b', name: 'darkweb · e0a4' } },
+    { id: 'i3', text: 'start a readme', target: { kind: 'new', project: 'crib', cwd: 'D:/crib' } },
+  ];
+  assert.equal(V.routeReadBack(items), 'plumetail: the satellite tracker needs a moon layer. darkweb e0a4: the cribbage menu font is too small. new session in crib: start a readme. Send?');
+  assert.equal(V.routeReadBack([]), 'Nothing to send.');
+  const choices = [{ sessionId: 'e0', name: 'darkweb · e0a4', title: 'Top grossing simple games' }, { sessionId: '89', name: 'darkweb · 8992', title: 'Service worker fix' }];
+  assert.equal(V.whichWindowSentence({ text: 'the cribbage menu font is too small', choices }), 'Which window for the cribbage menu font is too small: darkweb e0a4 or darkweb 8992?');
+  assert.equal(V.matchChoice('first', choices).sessionId, 'e0');
+  assert.equal(V.matchChoice('the second one', choices).sessionId, '89');
+  assert.equal(V.matchChoice('two', choices).sessionId, '89');
+  assert.equal(V.matchChoice('darkweb e0a4', choices).sessionId, 'e0');
+  assert.equal(V.matchChoice('the service worker one', choices).sessionId, '89', 'words from the title pick it');
+  assert.equal(V.matchChoice('darkweb', choices), null, 'a name both share picks neither');
+  assert.equal(V.matchChoice('third', choices), null);
+  assert.equal(V.matchChoice('plumetail', [{ sessionId: 'p', name: 'plumetail', title: 'M1 Cesium satellite tracker' }, ...choices]).sessionId, 'p');
+});

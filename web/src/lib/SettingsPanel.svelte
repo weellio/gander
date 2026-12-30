@@ -187,6 +187,7 @@
       usageAlertPct: j.usageAlertPct === undefined ? 90 : Number(j.usageAlertPct) || 0,
       coldMinK: j.coldMinK === undefined ? 100 : Number(j.coldMinK) || 0, coldCompact: !!j.coldCompact, coldCompactK: Number(j.coldCompactK) || 200,
       checkupEvery: j.checkupEvery || 'daily',
+      routerModel: j.routerModel || 'haiku', routerTelegram: j.routerTelegram !== false,
       lullEnabled: j.lullEnabled !== false, lullSeconds: Number(j.lullSeconds) || 60, lullMaxMinutes: Number(j.lullMaxMinutes) || 10, lullHeld: Number(j.lullHeld) || 0,
       lessonMinCount: Number(j.lessonMinCount) || 3,
       ollamaUrl: j.ollamaUrl || '', lmstudioUrl: j.lmstudioUrl || '', gameNames: j.gameNames || '',
@@ -216,6 +217,7 @@
       usageAlertPct: Number(adv.usageAlertPct) || 0,
       coldMinK: Number(adv.coldMinK) || 0, coldCompact: !!adv.coldCompact, coldCompactK: Number(adv.coldCompactK) || 200,
       checkupEvery: adv.checkupEvery || 'daily',
+      routerModel: adv.routerModel || 'haiku', routerTelegram: !!adv.routerTelegram,
       lullEnabled: !!adv.lullEnabled, lullSeconds: Number(adv.lullSeconds) || 60, lullMaxMinutes: Number(adv.lullMaxMinutes) || 10,
       lessonMinCount: Math.max(2, Number(adv.lessonMinCount) || 3),
       ollamaUrl: String(adv.ollamaUrl || '').trim(), lmstudioUrl: String(adv.lmstudioUrl || '').trim(), gameNames: String(adv.gameNames || ''),
@@ -844,6 +846,11 @@
           <div class="adv-group">🩺 Dr. Goose's checkup</div>
           <label class="cbrow">Pop up with a checkup <select class="in" bind:value={adv.checkupEvery}><option value="daily">once a day</option><option value="weekly">once a week</option><option value="off">only when I ask</option></select></label>
           <div class="tg-hint">Checks Gander, Claude's memory folders and your CLAUDE.md. Open it any time from the command palette (Ctrl+K) or the Health panel.</div>
+
+          <div class="adv-group">🗣 Talk to Gander</div>
+          <label class="cbrow">Model that works out where a message goes <select class="in" bind:value={adv.routerModel}><option value="haiku">Haiku (fast)</option><option value="sonnet">Sonnet (slower, sharper)</option></select></label>
+          <label class="cbrow"><input type="checkbox" bind:checked={adv.routerTelegram} /> Telegram messages with no project, number or reply go through Talk to Gander</label>
+          <div class="tg-hint">Runs on your Claude plan. You always see the plan and confirm before anything is sent.</div>
 
           <div class="adv-group">Remote access</div>
           <label class="cbrow"><input type="checkbox" bind:checked={adv.allowRemote} /> Allow remote</label>

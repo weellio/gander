@@ -74,6 +74,7 @@ bridge/
   subagents.js         # sub-agent task names, tokens and cost from the files beside each transcript
   codex.js             # OpenAI Codex sessions from $CODEX_HOME
   peers.js · teams.js  # cross-session inbox delivery · Agent Teams roster + tasks
+  router.js            # Talk to Gander: one message split to the right windows (plan only)
   version.js           # installed vs published Claude CLI (drives Update Claude)
   lessons.js           # improvement trend + recurring-error families + before/after rule measurement
   gpu.js               # nvidia-smi + Ollama / LM Studio; game detection keeps it off the driver while you play
@@ -156,6 +157,8 @@ POST /api/transcript      -> { sessionId } -> { ok, sessionId, cwd, project, mes
 POST /api/replay          -> { sessionId } -> { ok, sessionId, project, cwd, startedAt, endedAt, durationMs, totalTokens, totalCostUSD, events:[{t, kind, state, label, tokens, costUSD}] }
 POST /api/event           -> { agentId, name?, state?, parentId?, project?, cwd?, log?, remove? }
 POST /api/hook            -> raw Claude Code hook payload -> { ok, applied, deliver, pending?, requestId? }   (mapped automatically; a PermissionRequest parks a prompt for the rail)
+POST /api/route           -> { text } -> { ok, items:[{ id, text, why, target:{kind:'session',sessionId,name,project,title}|{kind:'new',project,cwd}|null, choices:[…] }], sessions:[{n,…}], projects:[{name,cwd}], ms }   Talk to Gander: plan only, sends nothing (bridge/router.js)
+POST /api/route/send      -> { items:[{ sessionId, text } | { cwd, text }] } -> { ok, results:[{ ok, name, via, instant } | { error, name }] }   a confirmed plan; new sessions only in known project folders
 POST /api/command         -> { sessionId | agentId:"fleet:…", type:"message"|"stop", text } -> { ok, instant?, via? }   fleet peer, Dispatch stdin, session inbox, else queued for the hook return channel
 POST /api/resume-reply    -> { sessionId, text, cwd? } -> { ok, delivered:"dispatch"|"resume", busy? }   reply to a parked session via `claude -p --resume`
 POST /api/wake-deliver    -> { sessionId } -> { text }   the nudge script collects the queued message

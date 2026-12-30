@@ -79,4 +79,45 @@ describe('peers', () => {
     const r = await peers.deliver('S-none', 'x');
     assert.match(r.error, /no inbox/);
   });
+
+  test('openSessions: interactive sessions whose process is alive (a crash leaves its file behind)', () => {
+    fs.writeFileSync(path.join(dir, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: 'S-open', cwd: 'C:\\p\\beta', kind: 'interactive', status: 'idle', updatedAt: 123 }));
+    fs.writeFileSync(path.join(dir, '99999996.json'), JSON.stringify({ pid: 99999996, sessionId: 'S-crashed', cwd: 'C:\\p\\gamma', kind: 'interactive' }));
+    fs.writeFileSync(path.join(dir, '1.json'), JSON.stringify({ pid: process.pid, sessionId: 'S-sdk', cwd: 'C:\\p\\delta', kind: 'sdk' }));
+    peers.readRegistry(0);
+    const ids = peers.openSessions().map((p) => p.sessionId);
+    assert.ok(ids.includes('S-open'), ids.join(','));
+    assert.ok(!ids.includes('S-crashed') && !ids.includes('S-sdk'), ids.join(','));
+    const open = peers.openSessions().find((p) => p.sessionId === 'S-open');
+    assert.equal(open.status, 'idle');
+    assert.equal(open.updatedAt, 123);
+  });
+
+  test('a token is dropped once the session reopens on a new socket', () => {
+    fs.writeFileSync(path.join(dir, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: 'S-re', kind: 'interactive', messagingSocketPath: 'sock-old' }));
+    peers.readRegistry(0);
+    peers.learn('S-re', 'sock-old', 'tok-old');
+    assert.equal(peers.canDeliver('S-re'), true);
+    fs.writeFileSync(path.join(dir, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: 'S-re', kind: 'interactive', messagingSocketPath: 'sock-new' }));
+    peers.readRegistry(0);
+    assert.equal(peers.canDeliver('S-re'), process.platform !== 'win32', 'the old token belongs to the closed process');
+    peers.learn('S-re', 'sock-new', '');
+    assert.equal(peers.sessionTokens.get('S-re').token, '', 'a new socket never inherits the old token');
+  });
+
+  test('tokens survive a bridge restart through the store, trimmed to open sessions', () => {
+    const store = path.join(dir, 'inbox-store.json');
+    fs.writeFileSync(path.join(dir, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: 'S-keep', kind: 'interactive', messagingSocketPath: 'sock-k' }));
+    peers.readRegistry(0);
+    peers.persistTo(store);
+    peers.learn('S-keep', 'sock-k', 'tok-k');
+    const saved = JSON.parse(fs.readFileSync(store, 'utf8'));
+    assert.equal(saved['S-keep'].token, 'tok-k');
+    assert.equal(saved['S-2'], undefined, 'S-2 is not open, so it is not kept');
+    peers.sessionTokens.clear();
+    peers.persistTo(store);
+    assert.equal(peers.sessionTokens.get('S-keep').token, 'tok-k');
+    assert.equal(peers.canDeliver('S-keep'), true);
+    peers.persistTo('');
+  });
 });

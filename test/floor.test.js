@@ -113,3 +113,101 @@ test('ago(): the phone scale', () => {
   assert.equal(floor.ago(50 * 3600000), '2d 2h');
   assert.equal(floor.ago(-5), '');
 });
+
+// ── windows Claude Code still has open whose tile retired (B left VS Code open, came back from the phone)
+const registry = () => [
+  { sessionId: 'b2', cwd: 'D:\\src\\blog', status: 'idle', updatedAt: min(25), name: 'Blog post' },          // on the floor already
+  { sessionId: 'r1aa', cwd: 'D:\\src\\darkweb', status: 'idle', updatedAt: min(300), name: 'Top grossing simple games' },
+  { sessionId: 'r2bb', cwd: 'D:\\src\\darkweb', status: 'idle', updatedAt: min(40), name: 'Service worker fix' },
+  { sessionId: 'r3cc', cwd: 'D:\\src\\plumetail', status: 'busy', updatedAt: min(0), name: 'Satellite tracker' },
+  { sessionId: 'r4dd', cwd: 'D:\\src\\secret', status: 'idle', updatedAt: min(10), name: 'muted one' },
+];
+
+test('resting(): open windows without a tile become pokeable rows; the floor and muted projects are skipped', () => {
+  const live = floor.rows(agents(), NOW, { isStalled: stalled });
+  const rest = floor.resting(registry(), live, NOW, { muted: new Set(['secret']) });
+  assert.deepEqual(rest.map((x) => x.sessionId), ['r1aa', 'r2bb', 'r3cc']);
+  const old = rest[0];
+  assert.equal(old.project, 'darkweb');
+  assert.equal(old.state, 'idle');
+  assert.equal(old.idleFor, '5h');
+  assert.equal(old.canPoke, true);
+  assert.equal(old.resting, true);
+  assert.equal(old.last, 'Top grossing simple games');
+  assert.equal(rest[2].working, true, 'Claude says it is busy');
+});
+
+test('merge(): one ordered list; two windows on one project get the start of their id', () => {
+  const live = floor.rows(agents(), NOW, { isStalled: stalled });
+  const all = floor.merge(live, floor.resting(registry(), live, NOW));
+  const names = all.map((x) => x.name);
+  assert.ok(names.includes('darkweb · r1aa') && names.includes('darkweb · r2bb'), names.join(','));
+  assert.ok(names.indexOf('docs') < names.indexOf('darkweb · r1aa'), 'needs-you stays first');
+});
+
+test('findRow(): two windows on one project → the one used most recently; exact mode never guesses', () => {
+  const live = floor.rows(agents(), NOW, { isStalled: stalled });
+  const all = floor.merge(live, floor.resting(registry(), live, NOW));
+  assert.equal(floor.findRow(all, 'darkweb').sessionId, 'r2bb');
+  assert.equal(floor.findRow(all, 'r1aa').sessionId, 'r1aa');
+  assert.equal(floor.findRow(all, 'plume').sessionId, 'r3cc');
+  assert.equal(floor.findRow(all, 'plume', { exact: true }), null);
+});
+
+test('route(): reply to an alert, "project: text", an old alert by its text, then the last session', () => {
+  const live = floor.rows(agents(), NOW, { isStalled: stalled });
+  const rows = floor.merge(live, floor.resting(registry(), live, NOW));
+  // a reply to a Gander alert for a window whose tile retired hours ago still lands
+  let r = floor.route('also add a dark mode', { rows, replySessionId: 'r1aa' });
+  assert.equal(r.row.sessionId, 'r1aa'); assert.equal(r.payload, 'also add a dark mode'); assert.equal(r.why, 'reply');
+  // the window was really closed: say so
+  r = floor.route('hello', { rows, replySessionId: 'gone1' });
+  assert.equal(r.row, null); assert.equal(r.closed, 'gone1');
+  // "project: text" picks the newest window of that project and strips the tag
+  r = floor.route('darkweb: check the build', { rows });
+  assert.equal(r.row.sessionId, 'r2bb'); assert.equal(r.payload, 'check the build');
+  // "Note: ..." is not a project, so it is the message itself
+  r = floor.route('Note: buy milk', { rows, recent: ['b2'] });
+  assert.equal(r.row.sessionId, 'b2'); assert.equal(r.payload, 'Note: buy milk');
+  // a reply to an alert sent before a restart: the project it names
+  r = floor.route('keep going', { rows, replyText: '💤 Gander\nplumetail has been idle 3h.' });
+  assert.equal(r.row.sessionId, 'r3cc'); assert.equal(r.why, 'reply-text');
+  // naming two projects is not a match; falls through to the recent session
+  r = floor.route('keep going', { rows, replyText: 'blog and plumetail', recent: ['gone', 'c3'] });
+  assert.equal(r.row.sessionId, 'c3'); assert.equal(r.why, 'recent');
+  // /stop
+  r = floor.route('/stop', { rows, replySessionId: 'r2bb' });
+  assert.equal(r.type, 'stop'); assert.equal(r.payload, '');
+  // nothing to go on
+  assert.equal(floor.route('hi', { rows, recent: [] }).row, null);
+});
+
+test('numbers: /status numbers open sessions by name; "2: text" and a bare "2" pick from that list', () => {
+  const live = floor.rows(agents(), NOW, { isStalled: stalled });
+  const list = floor.numbered(floor.merge(live, floor.resting(registry(), live, NOW, { muted: new Set(['secret']) })));
+  const pokeable = list.filter((r) => r.canPoke);
+  assert.deepEqual(pokeable.map((r) => r.name), ['api', 'blog', 'darkweb · r1aa', 'darkweb · r2bb', 'docs', 'plumetail', 'shop']);
+  assert.equal(list[list.length - 1].name, 'Claude Desktop', 'cannot take a message: last, no number');
+  const t = floor.telegramText(list, { numbers: true });
+  assert.match(t, /<b>1\)<\/b> 💭 <b>api<\/b>|<b>1\)<\/b> 💤 <b>api<\/b>/);
+  assert.match(t, /<b>6\)<\/b> 💭 <b>plumetail<\/b>/);
+  assert.match(t, /Send <code>1: your message<\/code>/);
+  assert.ok(!/\d\)<\/b> 💤 <b>Claude Desktop/.test(t));
+  const numbers = pokeable.map((r) => r.sessionId);
+  let r = floor.route('6: restart the server', { rows: list, numbers });
+  assert.equal(r.row.project, 'plumetail'); assert.equal(r.payload, 'restart the server'); assert.equal(r.why, 'number');
+  r = floor.route('3', { rows: list, numbers });
+  assert.equal(r.row.sessionId, 'r1aa'); assert.equal(r.pick, true);
+  r = floor.route('#4: /stop', { rows: list, numbers });
+  assert.equal(r.row.sessionId, 'r2bb'); assert.equal(r.type, 'stop');
+  r = floor.route('9: hello', { rows: list, numbers });
+  assert.equal(r.row, null); assert.equal(r.badNumber, 9);
+  // "12 eggs" is a message, not a pick
+  r = floor.route('12 eggs please', { rows: list, numbers, recent: ['b2'] });
+  assert.equal(r.row.sessionId, 'b2'); assert.equal(r.payload, '12 eggs please');
+  // a reply to a session's own alert: "2" answers its question
+  r = floor.route('2', { rows: list, numbers, replySessionId: 'c3' });
+  assert.equal(r.row.sessionId, 'c3'); assert.equal(r.payload, '2'); assert.equal(r.why, 'reply');
+  assert.deepEqual(floor.parseCommand('/list'), { kind: 'status' });
+  assert.deepEqual(floor.parseCommand('Sessions'), { kind: 'status' });
+});

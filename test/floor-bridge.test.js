@@ -7,6 +7,7 @@ const { test, describe, before, after } = require('node:test');
 const { tmpdir } = require('./_tmp.js');
 const assert = require('node:assert');
 const path = require('path');
+const fs = require('fs');
 const net = require('net');
 const http = require('http');
 const { spawn } = require('child_process');
@@ -48,9 +49,14 @@ describe('the floor at a glance on a real bridge', () => {
   before(async () => {
     port = await freePort();
     const dir = tmpdir('gander-floorb-');
+    // Claude Code's own list of open sessions: one VS Code window whose tile is not on the floor
+    // (it retired after a long idle). This test runner's pid stands in for that live window.
+    const sessDir = path.join(dir, 'sessions');
+    fs.mkdirSync(sessDir);
+    fs.writeFileSync(path.join(sessDir, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: 'floorrest1', cwd: 'D:/floor-rest', kind: 'interactive', status: 'idle', updatedAt: Date.now() - 3 * 3600000, name: 'Resting window' }));
     child = spawn(process.execPath, [path.join(__dirname, '..', 'bridge', 'server.js'), '--port', String(port)], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, AOC_QUEUE_FILE: path.join(dir, 'q.json'), AOC_REGISTRY_FILE: path.join(dir, 'reg.json'), GANDER_NO_OPEN: '1', GANDER_NO_NUDGE: '1', GANDER_SETTINGS: path.join(dir, 'settings.json'), AOC_CONFIG_FILE: path.join(dir, 'aoc-config.json'), AOC_PROJECTS_FILE: path.join(dir, 'aoc-projects.json'), AOC_TOKEN: TOKEN, GANDER_NO_AUTOSTART: '1' },
+      env: { ...process.env, GANDER_SESSIONS_DIR: sessDir, AOC_QUEUE_FILE: path.join(dir, 'q.json'), AOC_REGISTRY_FILE: path.join(dir, 'reg.json'), GANDER_NO_OPEN: '1', GANDER_NO_NUDGE: '1', GANDER_SETTINGS: path.join(dir, 'settings.json'), AOC_CONFIG_FILE: path.join(dir, 'aoc-config.json'), AOC_PROJECTS_FILE: path.join(dir, 'aoc-projects.json'), AOC_TOKEN: TOKEN, GANDER_NO_AUTOSTART: '1' },
     });
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
@@ -89,7 +95,7 @@ describe('the floor at a glance on a real bridge', () => {
   test('the phone payload carries the floor and its summary', async () => {
     const r = await call(port, 'GET', '/api/phone');
     assert.equal(r.status, 200);
-    const mine = (r.json.floor || []).filter((x) => /^floor-/.test(x.project));
+    const mine = (r.json.floor || []).filter((x) => /^floor-/.test(x.project) && !x.resting);
     assert.equal(mine.length, 2, JSON.stringify(r.json.floor));
     assert.ok(r.json.floorSummary.total >= 2);
   });
@@ -107,6 +113,46 @@ describe('the floor at a glance on a real bridge', () => {
     const stop = await call(port, 'POST', '/api/hook', { hook_event_name: 'Stop', session_id: 'floorsess1', cwd: 'D:/floor-blog', _lastMessage: 'ok' });
     assert.equal(stop.status, 200);
     assert.match(JSON.stringify(stop.json), /Continue with the current task/);
+  });
+
+  test('a window Claude Code still has open, with no tile, is on the floor and takes a poke', async () => {
+    const r = await call(port, 'GET', '/api/floor');
+    const rest = r.json.rows.find((x) => x.project === 'floor-rest');
+    assert.ok(rest, JSON.stringify(r.json.rows.map((x) => x.project)));
+    assert.equal(rest.resting, true);
+    assert.equal(rest.canPoke, true);
+    assert.equal(rest.idleFor, '3h');
+    assert.equal(rest.last, 'Resting window');
+    const pk = await call(port, 'POST', '/api/poke', { project: 'floor-rest', text: 'note from the phone' });
+    assert.equal(pk.status, 200, pk.text);
+    assert.equal(pk.json.ok, true);
+    assert.equal(pk.json.via, 'queued', 'no inbox token in the test: the queued channel');
+  });
+
+  test('Talk to Gander: /api/route/send delivers a confirmed plan; /api/route refuses an empty message before any model call', async () => {
+    const empty = await call(port, 'POST', '/api/route', { text: '   ' });
+    assert.equal(empty.status, 400);
+    assert.match(empty.json.error, /what you want done/);
+    const r = await call(port, 'POST', '/api/route/send', { items: [
+      { sessionId: 'floorsess1', text: 'add a dark mode' },
+      { sessionId: 'floorrest1', text: 'note for the resting window' },
+      { sessionId: 'no-such-window', text: 'x' },
+      { cwd: 'C:/definitely/not/a/project', text: 'x' },
+      { text: 'no window' },
+    ] });
+    assert.equal(r.status, 200, r.text);
+    const res = r.json.results;
+    assert.equal(res.length, 5);
+    assert.equal(res[0].ok, true); assert.equal(res[0].name, 'floor-blog'); assert.equal(res[0].via, 'queued');
+    assert.equal(res[1].ok, true); assert.equal(res[1].name, 'floor-rest');
+    assert.match(res[2].error, /closed/);
+    assert.match(res[3].error, /not a known project/);
+    assert.match(res[4].error, /no window/);
+    const bad = await call(port, 'POST', '/api/route/send', { items: [] });
+    assert.equal(bad.status, 400);
+    // the queued text is what floor-blog's next Stop hook collects
+    const stop = await call(port, 'POST', '/api/hook', { hook_event_name: 'Stop', session_id: 'floorsess1', cwd: 'D:/floor-blog', _lastMessage: 'ok' });
+    assert.match(JSON.stringify(stop.json), /add a dark mode/);
   });
 
   test('the connector lists gander_floor and gander_poke, and poke works through it', async () => {

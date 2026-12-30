@@ -9,7 +9,7 @@
   import { voiceAvailable } from './voice.js';
   import { speak as ttsSpeak, stopSpeaking, ttsAvailable } from './tts.js';
   import { soundOn, ttsVoice, ttsRate, voiceOn, voiceWake, voiceConfirm, voiceSpeak } from './stores.js';
-  import { parse, stripWake, isYes, isNo, statusSentence, needsSentence, DEFAULT_WAKE } from './voice-intents.js';
+  import { parse, stripWake, isYes, isNo, statusSentence, needsSentence, DEFAULT_WAKE, routeReadBack, whichWindowSentence, matchChoice, targetLabel } from './voice-intents.js';
 
   let { agents = [], selectedProject = '', onOpen, onFly, onLayout, onNewTask } = $props();
 
@@ -19,7 +19,8 @@
   let heard = $state('');         // interim transcript
   let line = $state('');          // last heard + reply, shown in the pill
   let lineAt = 0;
-  let pending = $state(null);     // { mode: 'command'|'confirm'|'goal'|'project'|'text', intent, until }
+  let pending = $state(null);     // { mode: 'command'|'confirm'|'goal'|'project'|'text'|'route-pick'|'route-confirm', intent, until }
+  let talk = null;                // Talk to Gander: { text, plan } while a routed plan waits for a window or a yes
   let menuOpen = $state(false);
   let wakeIn = $state('');
   let projects = $state([]);      // [{ name, path }] from /api/projects
@@ -29,14 +30,27 @@
   const wakeList = () => { const w = String($voiceWake || '').trim(); return w ? [w, ...DEFAULT_WAKE] : DEFAULT_WAKE; };
 
   // ── what the parser sees ──
-  const sessionsCtx = () => agents.filter((a) => a.root).map((a) => ({
+  const tilesCtx = () => agents.filter((a) => a.root).map((a) => ({
     id: a.id, sessionId: a.sessionId || String(a.id).replace(/^sess:/, ''), name: a.name || '', project: a.project || '', state: a.state || 'idle',
     needsYou: a.state === 'awaiting' || a.state === 'error' || !!a.perm, permId: a.perm && a.perm.requestId, awaitMsg: a.awaitMsg || '', cwd: a.cwd || '',
   }));
+  // Windows Claude Code still has open whose tile retired after a long idle: "tell plumetail …" must still reach them.
+  let resting = $state([]);
+  async function loadResting() {
+    try {
+      const d = await (await fetch('/api/floor')).json();
+      resting = (d.rows || []).filter((x) => x.resting && x.canPoke).map((x) => ({
+        id: 'sess:' + x.sessionId, sessionId: x.sessionId, name: x.name || '', project: x.project || '', state: x.state || 'idle',
+        needsYou: false, permId: undefined, awaitMsg: '', cwd: '',
+      }));
+    } catch (_) {}
+  }
+  const sessionsCtx = () => { const t = tilesCtx(); return [...t, ...resting.filter((r) => !t.some((x) => x.sessionId === r.sessionId))]; };
   const ctx = () => ({ projects, sessions: sessionsCtx(), currentProject: selectedProject || '' });
 
   async function loadProjects() {
     try { const r = await fetch('/api/projects'); const d = await r.json(); projects = (d.projects || []).map((p) => ({ name: p.name, path: p.path })); } catch (_) {}
+    loadResting();
   }
 
   // ── speaking back ──
@@ -92,6 +106,12 @@
       if (p.mode === 'goal') return handleIntent(parse(`start a session${p.intent.project && !p.intent.project.current ? ' in ' + p.intent.project.name : ''} ${text}`, ctx()), text);
       if (p.mode === 'project') { const i = parse(`${p.intent.kind === 'queue' ? 'queue' : 'start a session'} in ${text} ${p.intent.goal}`, ctx()); return handleIntent(i, text); }
       if (p.mode === 'text') return handleIntent({ ...p.intent, text, needsConfirm: true, say: `Tell ${p.intent.session.name || p.intent.session.project}: ${text}?` }, text);
+      if (p.mode === 'route-pick') return routePick(p, text);
+      if (p.mode === 'route-confirm') {
+        if (isYes(text)) return routeSend();
+        if (isNo(text)) { talk = null; return tsay('Cancelled. The plan is on screen to edit.'); }
+        pending = { ...p, until: now + 10000 }; return tsay('Yes or no?', 'route-confirm');
+      }
     }
     const { woke, rest } = stripWake(text, wakeList());
     if (!woke) return;                                   // room noise, not for us
@@ -101,6 +121,7 @@
   function handleCommand(cmd, raw) { handleIntent(parse(cmd, ctx()), raw || cmd); }
 
   function handleIntent(intent, raw) {
+    if (intent.route && intent.routeText) { show(raw, ''); return routeIt(intent.routeText); }
     show(raw, intent.say);
     if (intent.ask) { pending = { mode: intent.ask, intent, until: Date.now() + 10000 }; return say(intent.say); }
     if (intent.kind === 'none' || intent.kind === 'help') return say(intent.say);
@@ -149,6 +170,64 @@
     }
   }
 
+  // ── Talk to Gander: anything the grammar cannot place goes to the router ──
+  // The panel shows what voice is asking, so the question is never hidden behind it.
+  const talkLine = (text, mode) => { try { window.dispatchEvent(new CustomEvent('gander-talk-say', { detail: { text, mode } })); } catch (_) {} };
+  function tsay(text, mode, then) { if (typeof mode === 'function') { then = mode; mode = ''; } talkLine(text, mode || ''); say(text, then); }
+  // The panel sent, cancelled or cleared the plan itself: a later "yes" must not send it again.
+  function onTalkDone() { talk = null; if (pending && /^route-/.test(pending.mode)) pending = null; }
+  const talkEvent = (detail) => { try { window.dispatchEvent(new CustomEvent('gander-talk', { detail })); } catch (_) {} };
+  const cloneTalk = () => ({ text: talk.text, plan: { ...talk.plan, items: talk.plan.items.map((i) => ({ ...i })) } });
+  // Wait for an answer: the window opens once the question has been spoken, so a long read-back cannot time it out.
+  function ask(mode, sentence, extra = {}) {
+    pending = { mode, ...extra, until: Date.now() + 60000 };
+    tsay(sentence, mode, () => { if (pending && pending.mode === mode) pending = { ...pending, until: Date.now() + 12000 }; });
+  }
+  async function routeIt(text) {
+    talk = null;
+    tsay('Working out where that goes…', 'wait');
+    let r, j;
+    try {
+      r = await fetch('/api/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      j = await r.json().catch(() => null);
+    } catch (_) { return tsay('Could not reach Gander to plan that.'); }
+    if (!r.ok || !j || j.error || !j.ok) return tsay(`Could not plan that: ${(j && j.error) || 'the bridge answered ' + r.status}.`);
+    if (!Array.isArray(j.items) || !j.items.length) return tsay('I found nothing to send in that.');
+    talk = { text, plan: j };
+    talkEvent(cloneTalk());
+    nextTalkStep();
+  }
+  function nextTalkStep() {
+    if (!talk) return;
+    const open = talk.plan.items.find((i) => !i.target);
+    if (open) return ask('route-pick', whichWindowSentence(open), { itemId: open.id });
+    ask('route-confirm', routeReadBack(talk.plan.items));
+  }
+  const ORDINAL = /^(the )?(first|second|third|fourth|last|one|two|three|four|\d)\b/;
+  function routePick(p, text) {
+    if (!talk) return;
+    if (isNo(text)) { talk = null; return tsay('Cancelled. The plan is on screen to edit.'); }
+    const item = talk.plan.items.find((i) => i.id === p.itemId);
+    if (!item) return nextTalkStep();
+    let c = matchChoice(text, item.choices || []);
+    if (!c && !ORDINAL.test(text.toLowerCase().trim())) c = matchChoice(text, talk.plan.sessions || []);   // any open window, said by name
+    if (!c) return ask('route-pick', `I did not catch which. ${whichWindowSentence(item)}`, { itemId: item.id });
+    item.target = { kind: 'session', sessionId: c.sessionId, name: c.name || c.project || '', project: c.project || '', title: c.title || '' };
+    talkEvent(cloneTalk());
+    nextTalkStep();
+  }
+  async function routeSend() {
+    if (!talk) return;
+    const t = talk; talk = null;
+    const items = t.plan.items.filter((i) => i.target);
+    const body = { items: items.map((i) => (i.target.kind === 'new' ? { cwd: i.target.cwd, text: i.text } : { sessionId: i.target.sessionId, text: i.text })) };
+    const j = await post('/api/route/send', body);
+    if (!j || j.error || !Array.isArray(j.results)) return tsay(`Could not send: ${(j && j.error) || 'the bridge did not answer'}.`);
+    talkEvent({ text: t.text, plan: { ...t.plan, items: t.plan.items.filter((i) => i.target) }, results: j.results });
+    const bad = j.results.map((r, k) => (r && r.ok && !r.error ? null : `${(r && r.name) || targetLabel(items[k] && items[k].target)}: ${(r && r.error) || 'no answer'}`)).filter(Boolean);
+    tsay(bad.length ? `Sent ${items.length - bad.length} of ${items.length}. ${bad.join('. ')}.` : 'Sent.');
+  }
+
   // ── on / off, push-to-talk ──
   function toggle() {
     if (!SR) return;
@@ -163,14 +242,19 @@
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable)) return;
     if (!SR || menuOpen) return;
     e.preventDefault();
-    if (!projects.length) loadProjects();
+    if (!projects.length) loadProjects(); else loadResting();
     pending = { mode: 'command', until: Date.now() + 10000 };
     show('', 'Listening for one command…');
     if (!rec) startRec();
   }
 
-  onMount(() => { if ($voiceOn && SR) { loadProjects(); startRec(); } });
-  onDestroy(() => stopRec());
+  let restTimer = null;
+  onMount(() => {
+    window.addEventListener('gander-talk-done', onTalkDone);
+    if ($voiceOn && SR) { loadProjects(); startRec(); }
+    restTimer = setInterval(() => { if ($voiceOn) loadResting(); }, 30000);
+  });
+  onDestroy(() => { stopRec(); clearInterval(restTimer); if (typeof window !== 'undefined') window.removeEventListener('gander-talk-done', onTalkDone); });
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -195,7 +279,7 @@
       </div>
     {/if}
     {#if line || heard}
-      <div class="pill" class:wait={!!pending}>{heard ? '… ' + heard : line}{#if pending && !heard}<span class="dim"> · {pending.mode === 'confirm' ? 'say yes or no' : 'listening'}</span>{/if}</div>
+      <div class="pill" class:wait={!!pending}>{heard ? '… ' + heard : line}{#if pending && !heard}<span class="dim"> · {pending.mode === 'confirm' || pending.mode === 'route-confirm' ? 'say yes or no' : pending.mode === 'route-pick' ? 'say which window' : 'listening'}</span>{/if}</div>
     {/if}
   </div>
 {/if}
